@@ -62,13 +62,15 @@ when `-fexperimental-library` is passed:
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
-  It supports default and initializer-list construction, iteration, element
+  It supports default, count and initializer-list construction, iteration, element
   access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
   checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
   The fallible operations return `std::optional<T&>`.
-  Construction from `std::initializer_list<T>` copies the elements in order
-  and throws `std::bad_alloc` if the list exceeds capacity. For example,
-  `std::inplace_vector<int, 4>{3, 7}` contains two elements, `3` and `7`.
+  The explicit count constructor default-inserts elements. Construction from
+  `std::initializer_list<T>` copies the elements in order. For example, with
+  `using V = std::inplace_vector<int, 4>`, `V(3)` contains three zeros and
+  `V{3}` contains one element with value `3`. Both constructors throw
+  `std::bad_alloc` if the requested size exceeds capacity.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
@@ -76,8 +78,8 @@ when `-fexperimental-library` is passed:
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
   For bounded array elements such as `int[2]`, a vector with nonzero capacity
-  can be constructed empty, but `emplace_back()` and `resize(n)` fail to compile
-  even when `n` is zero. These calls require
+  can be default-constructed, but `emplace_back()`, the count constructor and
+  `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
   Other constructors, range operations, positional insertion and erasure,
