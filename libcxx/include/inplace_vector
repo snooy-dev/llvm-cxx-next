@@ -134,6 +134,12 @@ public:
   = default;
   inplace_vector(inplace_vector&&) = delete;
 
+  constexpr inplace_vector(initializer_list<_Tp> __il) : inplace_vector() {
+    reserve(__il.size());
+    for (const auto& __element : __il)
+      unchecked_push_back(__element);
+  }
+
   // Assignment between differently sized vectors can both create and destroy elements.
   constexpr inplace_vector& operator=(const inplace_vector&)
     requires(_Cap == 0 || (is_trivially_copy_assignable_v<_Tp> && is_trivially_copy_constructible_v<_Tp> &&
