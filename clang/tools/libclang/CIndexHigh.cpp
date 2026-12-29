@@ -210,6 +210,21 @@ static enum CXChildVisitResult findFileIdRefVisit(CXCursor cursor,
   return CXChildVisit_Recurse;
 }
 
+// A cursor on a parameter pack can select one of its instantiations, but
+// a pack indexing expression refers to the original pack in the pattern.
+static const ParmVarDecl *getParameterAsWritten(const ParmVarDecl *Param) {
+  const auto *FD = dyn_cast_if_present<FunctionDecl>(Param->getDeclContext());
+  const auto *Pattern = FD ? FD->getTemplateInstantiationPattern() : nullptr;
+  if (!Pattern)
+    return Param;
+
+  for (const auto *Redecl : Pattern->redecls())
+    for (const auto *P : Redecl->parameters())
+      if (P->getLocation() == Param->getLocation() && P->isParameterPack())
+        return P;
+  return Param;
+}
+
 static bool findIdRefsInFile(CXTranslationUnit TU, CXCursor declCursor,
                              const FileEntry *File,
                              CXCursorAndRangeVisitor Visitor) {
@@ -220,6 +235,9 @@ static bool findIdRefsInFile(CXTranslationUnit TU, CXCursor declCursor,
   const Decl *Dcl = cxcursor::getCursorDecl(declCursor);
   if (!Dcl)
     return false;
+
+  if (const auto *Param = dyn_cast<ParmVarDecl>(Dcl))
+    Dcl = getParameterAsWritten(Param);
 
   FindFileIdRefVisitData data(TU, FID, Dcl,
                               cxcursor::getSelectorIdentifierIndex(declCursor),
