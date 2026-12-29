@@ -1302,6 +1302,13 @@ bool CursorVisitor::VisitStaticAssertDecl(StaticAssertDecl *D) {
   return false;
 }
 
+bool CursorVisitor::VisitCXXExpansionStmtDecl(CXXExpansionStmtDecl *D) {
+  // The instantiations repeat the same source locations for each expansion.
+  if (auto *Pattern = D->getExpansionPattern())
+    return Visit(MakeCXCursor(Pattern, StmtParent, TU, RegionOfInterest));
+  return false;
+}
+
 bool CursorVisitor::VisitFriendDecl(FriendDecl *D) {
   if (NamedDecl *FriendD = D->getFriendDecl()) {
     if (Visit(MakeCXCursor(FriendD, TU, RegionOfInterest)))
@@ -2124,6 +2131,8 @@ public:
   void VisitCXXUnresolvedConstructExpr(const CXXUnresolvedConstructExpr *E);
   void VisitCXXUuidofExpr(const CXXUuidofExpr *E);
   void VisitCXXCatchStmt(const CXXCatchStmt *S);
+  void VisitCXXExpansionSelectExpr(const CXXExpansionSelectExpr *E);
+  void VisitCXXExpansionStmtPattern(const CXXExpansionStmtPattern *S);
   void VisitCXXForRangeStmt(const CXXForRangeStmt *S);
   void VisitDeclRefExpr(const DeclRefExpr *D);
   void VisitDeclStmt(const DeclStmt *S);
@@ -3140,6 +3149,25 @@ void EnqueueVisitor::VisitCXXUuidofExpr(const CXXUuidofExpr *E) {
 void EnqueueVisitor::VisitCXXCatchStmt(const CXXCatchStmt *S) {
   EnqueueChildren(S);
   AddDecl(S->getExceptionDecl());
+}
+
+void EnqueueVisitor::VisitCXXExpansionSelectExpr(
+    const CXXExpansionSelectExpr *E) {
+  // Skip the implicit index and the bindings synthesized for destructuring.
+  if (E->getRangeExpr()->isExplicit())
+    AddStmt(E->getRangeExpr());
+}
+
+void EnqueueVisitor::VisitCXXExpansionStmtPattern(
+    const CXXExpansionStmtPattern *S) {
+  AddStmt(S->getBody());
+  // Enumerating initializers are visited through the expansion variable.
+  if (S->isDestructuring())
+    AddStmt(S->getDecompositionDecl()->getInit());
+  else if (S->isDependent())
+    AddStmt(S->getExpansionInitializer());
+  AddDecl(S->getExpansionVariable());
+  AddStmt(S->getInit());
 }
 
 void EnqueueVisitor::VisitCXXForRangeStmt(const CXXForRangeStmt *S) {
