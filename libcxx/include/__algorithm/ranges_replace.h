@@ -14,6 +14,7 @@
 #include <__functional/identity.h>
 #include <__functional/ranges_operations.h>
 #include <__iterator/concepts.h>
+#include <__iterator/iterator_traits.h>
 #include <__iterator/projected.h>
 #include <__ranges/access.h>
 #include <__ranges/concepts.h>
@@ -33,7 +34,15 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 
 namespace ranges {
 struct __replace {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _Iter,
+            sentinel_for<_Iter> _Sent,
+            class _Proj  = identity,
+            class _Type1 = projected_value_t<_Iter, _Proj>,
+            class _Type2 = iter_value_t<_Iter>>
+#  else
   template <input_iterator _Iter, sentinel_for<_Iter> _Sent, class _Type1, class _Type2, class _Proj = identity>
+#  endif
     requires indirectly_writable<_Iter, const _Type2&> &&
              indirect_binary_predicate<ranges::equal_to, projected<_Iter, _Proj>, const _Type1*>
   constexpr _Iter operator()(
@@ -42,7 +51,14 @@ struct __replace {
     return ranges::__replace_if_impl(std::move(__first), std::move(__last), __pred, __new_value, __proj);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Range,
+            class _Proj  = identity,
+            class _Type1 = projected_value_t<iterator_t<_Range>, _Proj>,
+            class _Type2 = range_value_t<_Range>>
+#  else
   template <input_range _Range, class _Type1, class _Type2, class _Proj = identity>
+#  endif
     requires indirectly_writable<iterator_t<_Range>, const _Type2&> &&
              indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_Range>, _Proj>, const _Type1*>
   constexpr borrowed_iterator_t<_Range>
