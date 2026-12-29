@@ -62,15 +62,16 @@ when `-fexperimental-library` is passed:
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
-  It supports default, count and initializer-list construction, iteration, element
-  access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
+  It supports default, count, fill and initializer-list construction, iteration,
+  element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
   checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
   The fallible operations return `std::optional<T&>`.
-  The explicit count constructor default-inserts elements. Construction from
-  `std::initializer_list<T>` copies the elements in order. For example, with
-  `using V = std::inplace_vector<int, 4>`, `V(3)` contains three zeros and
-  `V{3}` contains one element with value `3`. Both constructors throw
-  `std::bad_alloc` if the requested size exceeds capacity.
+  The explicit count constructor default-inserts elements. The fill constructor
+  copies the supplied value. For `using V = std::inplace_vector<int, 4>`, `V(3)`
+  contains three zeros and `V(3, 7)` contains three copies of `7`. Braces select
+  the initializer-list constructor, so `V{3}` contains one element and `V{3, 7}`
+  contains two. All three constructors throw `std::bad_alloc` if the requested
+  size exceeds capacity.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
