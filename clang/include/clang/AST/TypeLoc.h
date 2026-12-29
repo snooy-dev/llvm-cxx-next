@@ -2425,6 +2425,7 @@ public:
 
 struct PackIndexingTypeLocInfo {
   SourceLocation EllipsisLoc;
+  SourceLocation RBracketLoc;
 };
 
 class PackIndexingTypeLoc
@@ -2438,8 +2439,12 @@ public:
   SourceLocation getEllipsisLoc() const { return getLocalData()->EllipsisLoc; }
   void setEllipsisLoc(SourceLocation Loc) { getLocalData()->EllipsisLoc = Loc; }
 
+  SourceLocation getRBracketLoc() const { return getLocalData()->RBracketLoc; }
+  void setRBracketLoc(SourceLocation Loc) { getLocalData()->RBracketLoc = Loc; }
+
   void initializeLocal(ASTContext &Context, SourceLocation Loc) {
     setEllipsisLoc(Loc);
+    setRBracketLoc(Loc);
   }
 
   TypeLoc getPatternLoc() const { return getInnerTypeLoc(); }
@@ -2447,7 +2452,8 @@ public:
   QualType getInnerType() const { return this->getTypePtr()->getPattern(); }
 
   SourceRange getLocalSourceRange() const {
-    return SourceRange(getEllipsisLoc(), getEllipsisLoc());
+    SourceLocation End = getRBracketLoc();
+    return {getEllipsisLoc(), End.isValid() ? End : getEllipsisLoc()};
   }
 };
 
