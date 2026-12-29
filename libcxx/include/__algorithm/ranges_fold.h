@@ -99,7 +99,14 @@ template <class _Func, class _Tp, class _Iter>
 concept __indirectly_binary_right_foldable = __indirectly_binary_left_foldable<__flipped<_Func>, _Tp, _Iter>;
 
 struct __fold_left_with_iter {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _Ip,
+            sentinel_for<_Ip> _Sp,
+            class _Tp = iter_value_t<_Ip>,
+            __indirectly_binary_left_foldable<_Tp, _Ip> _Fp>
+#  else
   template <input_iterator _Ip, sentinel_for<_Ip> _Sp, class _Tp, __indirectly_binary_left_foldable<_Tp, _Ip> _Fp>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Ip __first, _Sp __last, _Tp __init, _Fp __f) {
     using _Up = decay_t<invoke_result_t<_Fp&, _Tp, iter_reference_t<_Ip>>>;
 
@@ -121,7 +128,13 @@ struct __fold_left_with_iter {
     return fold_left_with_iter_result<_Ip, _Up>{std::move(__end), std::move(__result)};
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Rp,
+            class _Tp = range_value_t<_Rp>,
+            __indirectly_binary_left_foldable<_Tp, iterator_t<_Rp>> _Fp>
+#  else
   template <input_range _Rp, class _Tp, __indirectly_binary_left_foldable<_Tp, iterator_t<_Rp>> _Fp>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Rp&& __r, _Tp __init, _Fp __f) {
     auto __result = operator()(ranges::begin(__r), ranges::end(__r), std::move(__init), std::ref(__f));
 
@@ -133,12 +146,25 @@ struct __fold_left_with_iter {
 inline constexpr auto fold_left_with_iter = __fold_left_with_iter();
 
 struct __fold_left {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _Ip,
+            sentinel_for<_Ip> _Sp,
+            class _Tp = iter_value_t<_Ip>,
+            __indirectly_binary_left_foldable<_Tp, _Ip> _Fp>
+#  else
   template <input_iterator _Ip, sentinel_for<_Ip> _Sp, class _Tp, __indirectly_binary_left_foldable<_Tp, _Ip> _Fp>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Ip __first, _Sp __last, _Tp __init, _Fp __f) {
     return fold_left_with_iter(std::move(__first), std::move(__last), std::move(__init), std::ref(__f)).value;
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Rp,
+            class _Tp = range_value_t<_Rp>,
+            __indirectly_binary_left_foldable<_Tp, iterator_t<_Rp>> _Fp>
+#  else
   template <input_range _Rp, class _Tp, __indirectly_binary_left_foldable<_Tp, iterator_t<_Rp>> _Fp>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Rp&& __r, _Tp __init, _Fp __f) {
     return fold_left_with_iter(ranges::begin(__r), ranges::end(__r), std::move(__init), std::ref(__f)).value;
   }
@@ -204,10 +230,17 @@ struct __fold_left_first {
 inline constexpr auto fold_left_first = __fold_left_first();
 
 struct __fold_right {
+#  if _LIBCPP_STD_VER >= 26
+  template <bidirectional_iterator _Iter,
+            sentinel_for<_Iter> _Sp,
+            class _Tp = iter_value_t<_Iter>,
+            __indirectly_binary_right_foldable<_Tp, _Iter> _Func>
+#  else
   template <bidirectional_iterator _Iter,
             sentinel_for<_Iter> _Sp,
             class _Tp,
             __indirectly_binary_right_foldable<_Tp, _Iter> _Func>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Iter __first, _Sp __last, _Tp __init, _Func __func) {
     using _Up = decay_t<invoke_result_t<_Func&, iter_reference_t<_Iter>, _Tp>>;
 
@@ -224,7 +257,13 @@ struct __fold_right {
     return __result;
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <bidirectional_range _Range,
+            class _Tp = range_value_t<_Range>,
+            __indirectly_binary_right_foldable<_Tp, iterator_t<_Range>> _Func>
+#  else
   template <bidirectional_range _Range, class _Tp, __indirectly_binary_right_foldable<_Tp, iterator_t<_Range>> _Func>
+#  endif
   [[nodiscard]] static constexpr auto operator()(_Range&& __range, _Tp __init, _Func __func) {
     return operator()(ranges::begin(__range), ranges::end(__range), std::move(__init), std::ref(__func));
   }
