@@ -84,6 +84,24 @@ void escaping() {
   // expected-note@-3 {{temporary created here}}
 }
 
+constexpr const int &return_reference() {
+  constexpr int x = 5; // expected-note {{declared here}}
+  constexpr const int &r = x; // expected-note {{binding reference variable 'r' here}}
+  return r; // expected-warning {{reference to stack memory associated with local variable 'x' returned}}
+}
+static_assert(return_reference() == 5);
+// expected-error@-1 {{static assertion expression is not an integral constant expression}}
+// expected-note@-2 {{read of object outside its lifetime is not allowed in a constant expression}}
+
+constexpr const int *return_address() {
+  constexpr int x = 5; // expected-note {{declared here}}
+  constexpr const int &r = x; // expected-note {{binding reference variable 'r' here}}
+  return &r; // expected-warning {{address of stack memory associated with local variable 'x' returned}}
+}
+static_assert(*return_address() == 5);
+// expected-error@-1 {{static assertion expression is not an integral constant expression}}
+// expected-note@-2 {{read of object outside its lifetime is not allowed in a constant expression}}
+
 void statement_expression() {
   constexpr int outer = 5;
   constexpr const int &valid = *__extension__({ &outer; });
