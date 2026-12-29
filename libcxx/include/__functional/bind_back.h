@@ -18,6 +18,13 @@
 #include <__utility/integer_sequence.h>
 #include <tuple>
 
+#if _LIBCPP_STD_VER >= 26
+#  include <__functional/bind_front.h>
+#  include <__type_traits/is_constructible.h>
+#  include <__type_traits/is_member_pointer.h>
+#  include <__type_traits/is_pointer.h>
+#endif
+
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
 #endif
@@ -74,6 +81,43 @@ template <class _Fn, class... _Args>
 #  endif // _LIBCPP_STD_VER >= 23
 
 #endif // _LIBCPP_STD_VER >= 20
+
+#if _LIBCPP_STD_VER >= 26
+
+template <auto _Fn, class _Indices, class... _BoundArgs>
+struct __nttp_bind_back_t;
+
+template <auto _Fn, size_t... _Indices, class... _BoundArgs>
+struct __nttp_bind_back_t<_Fn, index_sequence<_Indices...>, _BoundArgs...> {
+  tuple<_BoundArgs...> __bound_args_;
+
+  template <class _Self, class... _Args>
+  constexpr auto operator()(this _Self&& __self, _Args&&... __args) noexcept(noexcept(std::invoke(
+      _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...)))
+      -> decltype(std::invoke(
+          _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...)) {
+    return std::invoke(
+        _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...);
+  }
+};
+
+template <auto _Fn, class... _Args>
+[[nodiscard]] constexpr auto bind_back(_Args&&... __args) {
+  static_assert((is_constructible_v<decay_t<_Args>, _Args> && ...),
+                "bind_back requires all decay_t<Args> to be constructible from respective Args");
+  static_assert((is_move_constructible_v<decay_t<_Args>> && ...),
+                "bind_back requires all decay_t<Args> to be move constructible");
+  if constexpr (using _Ty = decltype(_Fn); is_pointer_v<_Ty> || is_member_pointer_v<_Ty>)
+    static_assert(_Fn != nullptr, "bind_back: f cannot be equal to nullptr");
+
+  if constexpr (sizeof...(_Args) == 0)
+    return __nttp_bind_without_bound_args_t<_Fn>{};
+  else
+    return __nttp_bind_back_t<_Fn, index_sequence_for<_Args...>, decay_t<_Args>...>{
+        .__bound_args_{std::forward<_Args>(__args)...}};
+}
+
+#endif // _LIBCPP_STD_VER >= 26
 
 _LIBCPP_END_NAMESPACE_STD
 
