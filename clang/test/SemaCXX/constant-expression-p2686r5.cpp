@@ -84,6 +84,13 @@ void escaping() {
   // expected-note@-3 {{temporary created here}}
 }
 
+constexpr bool distinct_calls(const int *outer = nullptr) {
+  constexpr int a[] = {1, 2};
+  constexpr const int &r = a[1];
+  return outer ? *outer == r && outer != &r : distinct_calls(&r);
+}
+static_assert(distinct_calls());
+
 constexpr const int &return_reference() {
   constexpr int x = 5; // expected-note {{declared here}}
   constexpr const int &r = x; // expected-note {{binding reference variable 'r' here}}

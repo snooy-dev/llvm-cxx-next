@@ -484,11 +484,11 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *E) {
         bool IsReference = D->getType()->isReferenceType();
 
         if (!IsReference) {
-          if (Context::shouldBeGloballyIndexed(D)) {
+          if (auto It = Locals.find(D); It != Locals.end()) {
+            return this->emitGetLocal(*SubExprT, It->second.Offset, E);
+          } else if (Context::shouldBeGloballyIndexed(D)) {
             if (auto GlobalIndex = P.getGlobal(D))
               return this->emitGetGlobal(*SubExprT, *GlobalIndex, E);
-          } else if (auto It = Locals.find(D); It != Locals.end()) {
-            return this->emitGetLocal(*SubExprT, It->second.Offset, E);
           } else if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
             if (auto It = this->Params.find(PVD); It != this->Params.end()) {
               return this->emitGetParam(*SubExprT, It->second.Index, E);
@@ -5754,7 +5754,16 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
   if (Init && Init->isValueDependent())
     return false;
 
-  if (Context::shouldBeGloballyIndexed(VD)) {
+  // A local constexpr reference can bind to an automatic object in C++26.
+  // Reuse the constant initializer, but give each call its own storage so
+  // references to the object expire when its scope ends.
+  const APValue *LocalValue = nullptr;
+  if (!Toplevel && CompilingFunction && Ctx.getLangOpts().CPlusPlus26 &&
+      VD->hasLocalStorage() && VD->isConstexpr() &&
+      VD->hasConstantInitialization())
+    LocalValue = VD->evaluateValue();
+
+  if (!LocalValue && Context::shouldBeGloballyIndexed(VD)) {
     auto checkDecl = [&]() -> bool {
       bool NeedsOp = !Toplevel && VD->isLocalVarDecl() && VD->isStaticLocal();
       return !NeedsOp || this->emitCheckDecl(VD, VD);
@@ -5822,7 +5831,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
         return false;
       return this->emitSetLocal(*VarT, Offset, VD) && Scope.destroyLocals();
     }
-    if (!this->visit(Init))
+    if (LocalValue) {
+      OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/false,
+                                 /*NewInitializing=*/false, /*ToLValue=*/false);
+      if (!this->visitAPValue(*LocalValue, *VarT, Init))
+        return false;
+    } else if (!this->visit(Init))
       return false;
 
     if (VarTy->isReferenceType()) {
@@ -5847,6 +5861,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
     return true;
   if (!this->emitGetPtrLocal(Local->Offset, Init))
     return false;
+  if (LocalValue) {
+    OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/false,
+                               /*NewInitializing=*/true, /*ToLValue=*/false);
+    return this->visitAPValueInitializer(*LocalValue, Init, VarTy) &&
+           this->emitFinishInitPop(Init);
+  }
   return this->visitInitializerPop(Init);
 }
 
