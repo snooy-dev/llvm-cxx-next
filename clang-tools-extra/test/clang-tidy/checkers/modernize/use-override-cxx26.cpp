@@ -1,12 +1,15 @@
 // RUN: %check_clang_tidy -std=c++26-or-later %s modernize-use-override,cppcoreguidelines-explicit-virtual-functions %t
 // RUN: %clang -std=c++26 -fsyntax-only %t.cpp
 // RUN: cp %t.cpp %t.first
-// RUN: clang-tidy %t.cpp -config="{}" -checks='-*,modernize-use-override' -fix -- -std=c++26 2>&1 | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning:
+// RUN: clang-tidy %t.cpp -config="{}" -checks='-*,modernize-use-override' -fix -- -std=c++26 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning: --implicit-check-not=error:
 // RUN: diff %t.first %t.cpp
 
 #define DELETED(Reason) = delete(Reason)
 #define UNUSED __attribute__((unused))
 #define ATTR [[clang::nonblocking]]
+#define TYPE_ATTR(X) [[X]]
+#define ID(X) X
 #define COMBINED noexcept = delete("combined")
 #define ATTR_AND_DELETE ATTR = delete("combined attribute")
 
@@ -16,6 +19,7 @@ struct Base {
   virtual void h() = delete;
   virtual void i() = delete;
   virtual void j() = delete;
+  virtual void k() = delete;
 };
 
 struct Derived : Base {
@@ -35,10 +39,16 @@ struct Derived : Base {
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: void i()ATTR override = delete("reason");
 
-  void j() noexcept [[]] /* keep */ DELETED("reason");
+  void j() noexcept [[]] /* keep */ ID(DELETED("reason"));
   // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
-  // CHECK-FIXES: void j() noexcept {{\[\[\]\]}} override /* keep */ DELETED("reason");
+  // CHECK-FIXES: void j() noexcept {{\[\[\]\]}} override /* keep */ ID(DELETED("reason"));
+
+  void k()TYPE_ATTR(clang::nonblocking(true))UNUSED = delete("nested");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void k()TYPE_ATTR(clang::nonblocking(true)) override UNUSED = delete("nested");
 };
+
+#undef TYPE_ATTR
 
 struct Uneditable : Base {
   virtual void f() COMBINED;
