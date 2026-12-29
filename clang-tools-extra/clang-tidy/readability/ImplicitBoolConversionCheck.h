@@ -11,6 +11,7 @@
 
 #include "../ClangTidyCheck.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 
 namespace clang::tidy::readability {
 
@@ -37,15 +38,19 @@ private:
     QualType OtherType;
     unsigned Count = 0;
     bool Consistent = true;
+    bool MixedDirections = false;
+    bool CanFix = true;
+    SmallVector<FixItHint, 2> Fixes = {};
   };
   llvm::DenseMap<SourceLocation, ExpansionConversion> ExpansionConversions;
 
   bool shouldIgnoreCastToBool(const ImplicitCastExpr *Cast,
                               ASTContext &Context) const;
-  void handleCastToBool(const ImplicitCastExpr *CastExpression,
-                        const Stmt *ParentStatement, ASTContext &Context);
-  void handleCastFromBool(const ImplicitCastExpr *Cast, QualType DestType,
-                          ASTContext &Context);
+  SmallVector<FixItHint, 2> getFixes(const ImplicitCastExpr *Cast,
+                                     const Stmt *Parent, QualType OtherType,
+                                     ASTContext &Context) const;
+  void diagnose(SourceLocation Loc, bool ToBool, QualType OtherType,
+                ArrayRef<FixItHint> Fixes);
 
   const bool AllowIntegerConditions;
   const bool AllowPointerConditions;

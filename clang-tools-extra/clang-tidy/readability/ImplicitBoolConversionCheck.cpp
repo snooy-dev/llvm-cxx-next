@@ -71,7 +71,7 @@ static bool isUnaryLogicalNotOperator(const Stmt *Statement) {
   return UnaryOperatorExpr && UnaryOperatorExpr->getOpcode() == UO_LNot;
 }
 
-static void fixGenericExprCastToBool(const DiagnosticBuilder &Diag,
+static void fixGenericExprCastToBool(SmallVectorImpl<FixItHint> &Fixes,
                                      const ImplicitCastExpr *Cast,
                                      const Stmt *Parent, ASTContext &Context,
                                      bool UseUpperCaseLiteralSuffix) {
@@ -83,8 +83,8 @@ static void fixGenericExprCastToBool(const DiagnosticBuilder &Diag,
     const SourceLocation ParentStartLoc = Parent->getBeginLoc();
     const SourceLocation ParentEndLoc =
         cast<UnaryOperator>(Parent)->getSubExpr()->getBeginLoc();
-    Diag << FixItHint::CreateRemoval(
-        CharSourceRange::getCharRange(ParentStartLoc, ParentEndLoc));
+    Fixes.push_back(FixItHint::CreateRemoval(
+        CharSourceRange::getCharRange(ParentStartLoc, ParentEndLoc)));
 
     Parent = Context.getParents(*Parent)[0].get<Stmt>();
   }
@@ -104,7 +104,8 @@ static void fixGenericExprCastToBool(const DiagnosticBuilder &Diag,
     StartLocInsertion += '(';
 
   if (!StartLocInsertion.empty())
-    Diag << FixItHint::CreateInsertion(Cast->getBeginLoc(), StartLocInsertion);
+    Fixes.push_back(
+        FixItHint::CreateInsertion(Cast->getBeginLoc(), StartLocInsertion));
 
   std::string EndLocInsertion;
 
@@ -129,7 +130,7 @@ static void fixGenericExprCastToBool(const DiagnosticBuilder &Diag,
 
   const SourceLocation EndLoc = Lexer::getLocForEndOfToken(
       Cast->getEndLoc(), 0, Context.getSourceManager(), Context.getLangOpts());
-  Diag << FixItHint::CreateInsertion(EndLoc, EndLocInsertion);
+  Fixes.push_back(FixItHint::CreateInsertion(EndLoc, EndLocInsertion));
 }
 
 static StringRef getEquivalentBoolLiteralForExpr(const Expr *Expression,
@@ -167,13 +168,13 @@ static bool needsSpacePrefix(SourceLocation Loc, ASTContext &Context) {
   return !AllowedCharacters.contains(SpaceBeforeStmtStr.back());
 }
 
-static void fixGenericExprCastFromBool(const DiagnosticBuilder &Diag,
+static void fixGenericExprCastFromBool(SmallVectorImpl<FixItHint> &Fixes,
                                        const ImplicitCastExpr *Cast,
                                        ASTContext &Context,
                                        StringRef OtherType) {
   if (!Context.getLangOpts().CPlusPlus) {
-    Diag << FixItHint::CreateInsertion(Cast->getBeginLoc(),
-                                       (Twine("(") + OtherType + ")").str());
+    Fixes.push_back(FixItHint::CreateInsertion(
+        Cast->getBeginLoc(), (Twine("(") + OtherType + ")").str()));
     return;
   }
 
@@ -181,17 +182,17 @@ static void fixGenericExprCastFromBool(const DiagnosticBuilder &Diag,
   const bool NeedParens = !isa<ParenExpr>(SubExpr->IgnoreImplicit());
   const bool NeedSpace = needsSpacePrefix(Cast->getBeginLoc(), Context);
 
-  Diag << FixItHint::CreateInsertion(
+  Fixes.push_back(FixItHint::CreateInsertion(
       Cast->getBeginLoc(), (Twine() + (NeedSpace ? " " : "") + "static_cast<" +
                             OtherType + ">" + (NeedParens ? "(" : ""))
-                               .str());
+                               .str()));
 
   if (NeedParens) {
     const SourceLocation EndLoc = Lexer::getLocForEndOfToken(
         Cast->getEndLoc(), 0, Context.getSourceManager(),
         Context.getLangOpts());
 
-    Diag << FixItHint::CreateInsertion(EndLoc, ")");
+    Fixes.push_back(FixItHint::CreateInsertion(EndLoc, ")"));
   }
 }
 
@@ -408,6 +409,17 @@ void ImplicitBoolConversionCheck::check(
         Loc, ExpansionConversion{Expansion, Cast, Parent, OtherType});
     auto &Conversion = It->second;
     ++Conversion.Count;
+    Conversion.MixedDirections |=
+        Conversion.Cast->getType()->isBooleanType() != ToBool;
+    // A comparison on the written operand can call an overloaded operator
+    // even when the implicit conversion to bool goes through a built-in type.
+    if (ToBool && Cast->getSubExprAsWritten()->getType()->isOverloadableType())
+      Conversion.CanFix = false;
+    // A printed cast type can name an out-of-scope member alias. Replacing
+    // a bool literal does not require spelling that type.
+    if (!ToBool && !isa<BuiltinType>(OtherType.getTypePtr()) &&
+        !isa<CXXBoolLiteralExpr>(Cast->getSubExpr()->IgnoreParens()))
+      Conversion.CanFix = false;
     if (!Inserted && (Conversion.Expansion != Expansion ||
                       Conversion.Cast->getCastKind() != Cast->getCastKind() ||
                       Conversion.Cast->getEndLoc() != Cast->getEndLoc() ||
@@ -416,36 +428,80 @@ void ImplicitBoolConversionCheck::check(
     return;
   }
 
-  if (ToBool)
-    handleCastToBool(Cast, Parent, *Result.Context);
-  else
-    handleCastFromBool(Cast, OtherType, *Result.Context);
+  diagnose(Result.SourceManager->getFileLoc(Cast->getBeginLoc()), ToBool,
+           OtherType, getFixes(Cast, Parent, OtherType, *Result.Context));
 }
 
 void ImplicitBoolConversionCheck::onEndOfTranslationUnit() {
-  for (const auto &[Loc, Conversion] : ExpansionConversions) {
+  struct Edit {
+    SourceRange Range;
+    ExpansionConversion *Owner;
+  };
+  SmallVector<Edit> Edits;
+  for (auto &[Loc, Conversion] : ExpansionConversions) {
     const auto *Expansion = Conversion.Expansion;
     ASTContext &Context = Expansion->getASTContext();
     const auto *Instances = Expansion->getInstantiations();
     const SourceManager &SM = Context.getSourceManager();
     const bool InBody = SM.isBeforeInTranslationUnit(
         Expansion->getExpansionPattern()->getRParenLoc(), Loc);
-    const bool ToBool = Conversion.Cast->getType()->isBooleanType();
     // A body edit also affects instances that didn't match. For nested
     // expansions the inner instance count doesn't cover the outer ones.
-    if (!Conversion.Consistent ||
-        Expansion->getDeclContext()->isExpansionStmt() ||
+    if (Expansion->getDeclContext()->isExpansionStmt() ||
         (InBody && Instances &&
-         Conversion.Count < Instances->getInstantiations().size())) {
+         Conversion.Count < Instances->getInstantiations().size()))
+      Conversion.Consistent = false;
+    if (!Conversion.Consistent || !Conversion.CanFix)
+      continue;
+
+    Conversion.Fixes = getFixes(Conversion.Cast, Conversion.Parent,
+                                Conversion.OtherType, Context);
+    const size_t FirstEdit = Edits.size();
+    for (const FixItHint &Fix : Conversion.Fixes) {
+      CharSourceRange Range =
+          Lexer::makeFileCharRange(Fix.RemoveRange, SM, Context.getLangOpts());
+      if (Range.isInvalid()) {
+        Edits.truncate(FirstEdit);
+        Conversion.Fixes.clear();
+        break;
+      }
+      // Use closed byte ranges so two insertions at one offset intersect.
+      SourceLocation End = Range.getEnd();
+      if (End != Range.getBegin())
+        End = End.getLocWithOffset(-1);
+      Edits.push_back({{Range.getBegin(), End}, &Conversion});
+    }
+  }
+
+  // Different conversions can insert at the same token end, e.g. both
+  // conversions in 'int n = !x'. Drop the entire fix for each participant.
+  llvm::sort(Edits, [](const Edit &A, const Edit &B) {
+    return A.Range.getBegin() < B.Range.getBegin();
+  });
+  const Edit *Active = nullptr;
+  for (const Edit &E : Edits) {
+    if (Active && E.Range.getBegin() <= Active->Range.getEnd() &&
+        E.Owner != Active->Owner) {
+      Active->Owner->Fixes.clear();
+      E.Owner->Fixes.clear();
+    }
+    if (!Active || E.Range.getEnd() > Active->Range.getEnd())
+      Active = &E;
+  }
+  for (const auto &[Loc, Conversion] : ExpansionConversions) {
+    const auto &SM = Conversion.Expansion->getASTContext().getSourceManager();
+    const bool ToBool = Conversion.Cast->getType()->isBooleanType();
+    if (Conversion.MixedDirections)
+      diag(SM.getFileLoc(Loc),
+           "implicit conversions to and from 'bool' in an expansion statement");
+    else if (!Conversion.Consistent)
       diag(SM.getFileLoc(Loc),
            "implicit conversion %select{from|to}0 'bool' in an expansion "
            "statement")
           << ToBool;
-    } else if (ToBool) {
-      handleCastToBool(Conversion.Cast, Conversion.Parent, Context);
-    } else {
-      handleCastFromBool(Conversion.Cast, Conversion.OtherType, Context);
-    }
+    else
+      diagnose(SM.getFileLoc(Loc), ToBool, Conversion.OtherType,
+               Conversion.Fixes);
   }
   ExpansionConversions.clear();
 }
@@ -469,45 +525,40 @@ bool ImplicitBoolConversionCheck::shouldIgnoreCastToBool(
          isLogicalOperatorResult(Cast);
 }
 
-void ImplicitBoolConversionCheck::handleCastToBool(const ImplicitCastExpr *Cast,
-                                                   const Stmt *Parent,
-                                                   ASTContext &Context) {
-  const auto Diag =
-      diag(Context.getSourceManager().getFileLoc(Cast->getBeginLoc()),
-           "implicit conversion %0 -> 'bool'")
-      << Cast->getSubExpr()->getType();
-
-  const StringRef EquivalentLiteral =
-      getEquivalentBoolLiteralForExpr(Cast->getSubExpr(), Context);
-  if (!EquivalentLiteral.empty()) {
-    Diag << tooling::fixit::createReplacement(*Cast, EquivalentLiteral);
+SmallVector<FixItHint, 2>
+ImplicitBoolConversionCheck::getFixes(const ImplicitCastExpr *Cast,
+                                      const Stmt *Parent, QualType OtherType,
+                                      ASTContext &Context) const {
+  SmallVector<FixItHint, 2> Fixes;
+  if (Cast->getType()->isBooleanType()) {
+    const StringRef EquivalentLiteral =
+        getEquivalentBoolLiteralForExpr(Cast->getSubExpr(), Context);
+    if (!EquivalentLiteral.empty())
+      Fixes.push_back(
+          tooling::fixit::createReplacement(*Cast, EquivalentLiteral));
+    else
+      fixGenericExprCastToBool(Fixes, Cast, Parent, Context,
+                               UseUpperCaseLiteralSuffix);
+  } else if (const auto *BoolLiteral = dyn_cast<CXXBoolLiteralExpr>(
+                 Cast->getSubExpr()->IgnoreParens())) {
+    const auto EquivalentForBoolLiteral =
+        getEquivalentForBoolLiteral(BoolLiteral, OtherType, Context);
+    Fixes.push_back(tooling::fixit::createReplacement(
+        *Cast, UseUpperCaseLiteralSuffix ? EquivalentForBoolLiteral.upper()
+                                         : EquivalentForBoolLiteral));
   } else {
-    fixGenericExprCastToBool(Diag, Cast, Parent, Context,
-                             UseUpperCaseLiteralSuffix);
+    fixGenericExprCastFromBool(Fixes, Cast, Context, OtherType.getAsString());
   }
+  return Fixes;
 }
 
-void ImplicitBoolConversionCheck::handleCastFromBool(
-    const ImplicitCastExpr *Cast, QualType DestType, ASTContext &Context) {
-  const auto Diag =
-      diag(Context.getSourceManager().getFileLoc(Cast->getBeginLoc()),
-           "implicit conversion 'bool' -> %0")
-      << DestType;
-
-  if (const auto *BoolLiteral =
-          dyn_cast<CXXBoolLiteralExpr>(Cast->getSubExpr()->IgnoreParens())) {
-    const auto EquivalentForBoolLiteral =
-        getEquivalentForBoolLiteral(BoolLiteral, DestType, Context);
-    if (UseUpperCaseLiteralSuffix)
-      Diag << tooling::fixit::createReplacement(
-          *Cast, EquivalentForBoolLiteral.upper());
-    else
-      Diag << tooling::fixit::createReplacement(*Cast,
-                                                EquivalentForBoolLiteral);
-
-  } else {
-    fixGenericExprCastFromBool(Diag, Cast, Context, DestType.getAsString());
-  }
+void ImplicitBoolConversionCheck::diagnose(SourceLocation Loc, bool ToBool,
+                                           QualType OtherType,
+                                           ArrayRef<FixItHint> Fixes) {
+  if (ToBool)
+    diag(Loc, "implicit conversion %0 -> 'bool'") << OtherType << Fixes;
+  else
+    diag(Loc, "implicit conversion 'bool' -> %0") << OtherType << Fixes;
 }
 
 } // namespace clang::tidy::readability
