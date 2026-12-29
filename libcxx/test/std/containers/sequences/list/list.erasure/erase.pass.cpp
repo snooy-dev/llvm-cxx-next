@@ -9,12 +9,13 @@
 
 // <list>
 
-// template <class T, class Allocator, class U>
+// template <class T, class Allocator, class U = T> // default since C++26
 //   typename list<T, Allocator>::size_type
 //   erase(list<T, Allocator>& c, const U& value); // constexpr since C++26
 
 #include <list>
 #include <optional>
+#include <utility>
 
 #include "test_macros.h"
 #include "test_allocator.h"
@@ -69,6 +70,13 @@ TEST_CONSTEXPR_CXX26 bool test() {
 
   test1<std::list<long>>();
   test1<std::list<double>>();
+
+#if TEST_STD_VER >= 26
+  using Pair        = std::pair<int, int>;
+  std::list<Pair> c = {{1, 2}, {3, 4}, {1, 2}};
+  assert(std::erase(c, {1, 2}) == 2);
+  assert((c == std::list<Pair>{{3, 4}}));
+#endif
 
   return true;
 }

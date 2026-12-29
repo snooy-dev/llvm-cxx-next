@@ -25,7 +25,11 @@ _LIBCPP_PUSH_MACROS
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+#  if _LIBCPP_STD_VER >= 26
+template <class _Tp, class _Allocator, class _Up = _Tp>
+#  else
 template <class _Tp, class _Allocator, class _Up>
+#  endif
 _LIBCPP_CONSTEXPR_SINCE_CXX20 inline typename vector<_Tp, _Allocator>::size_type
 erase(vector<_Tp, _Allocator>& __c, const _Up& __v) {
   auto __old_size = __c.size();

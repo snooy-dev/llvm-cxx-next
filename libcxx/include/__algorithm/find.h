@@ -21,6 +21,7 @@
 #include <__cstddef/size_t.h>
 #include <__functional/identity.h>
 #include <__fwd/bit_reference.h>
+#include <__iterator/iterator_traits.h>
 #include <__iterator/segmented_iterator.h>
 #include <__string/constexpr_c_functions.h>
 #include <__type_traits/enable_if.h>
@@ -224,7 +225,11 @@ __find(_SegmentedIterator __first, _SegmentedIterator __last, const _Tp& __value
 }
 
 // public API
+#if _LIBCPP_STD_VER >= 26
+template <class _InputIterator, class _Tp = __iterator_value_type<_InputIterator>>
+#else
 template <class _InputIterator, class _Tp>
+#endif
 [[__nodiscard__]] inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _InputIterator
 find(_InputIterator __first, _InputIterator __last, const _Tp& __value) {
   __identity __proj;

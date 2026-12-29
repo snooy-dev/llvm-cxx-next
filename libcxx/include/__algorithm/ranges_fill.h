@@ -13,6 +13,7 @@
 #include <__algorithm/fill_n.h>
 #include <__config>
 #include <__iterator/concepts.h>
+#include <__iterator/iterator_traits.h>
 #include <__ranges/access.h>
 #include <__ranges/concepts.h>
 #include <__ranges/dangling.h>
@@ -31,7 +32,12 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 
 namespace ranges {
 struct __fill {
+#  if _LIBCPP_STD_VER >= 26
+  template <class _Iter, sentinel_for<_Iter> _Sent, class _Type = iter_value_t<_Iter>>
+    requires output_iterator<_Iter, const _Type&>
+#  else
   template <class _Type, output_iterator<const _Type&> _Iter, sentinel_for<_Iter> _Sent>
+#  endif
   constexpr _Iter operator()(_Iter __first, _Sent __last, const _Type& __value) const {
     if constexpr (sized_sentinel_for<_Sent, _Iter>) {
       auto __n = __last - __first;
@@ -41,7 +47,12 @@ struct __fill {
     }
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <class _Range, class _Type = range_value_t<_Range>>
+    requires output_range<_Range, const _Type&>
+#  else
   template <class _Type, output_range<const _Type&> _Range>
+#  endif
   constexpr borrowed_iterator_t<_Range> operator()(_Range&& __range, const _Type& __value) const {
     return (*this)(ranges::begin(__range), ranges::end(__range), __value);
   }

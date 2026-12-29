@@ -154,7 +154,14 @@ __search_n_impl(_Iter1 __first, _Sent1 __last, _DiffT __count, const _Type& __va
   return std::__search_n_forward_impl<_ClassicAlgPolicy>(__first, __last, __count, __value, __pred, __proj);
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator,
+          class _Size,
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+          class _BinaryPredicate>
+#else
 template <class _ForwardIterator, class _Size, class _Tp, class _BinaryPredicate>
+#endif
 [[__nodiscard__]] inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _ForwardIterator search_n(
     _ForwardIterator __first, _ForwardIterator __last, _Size __count, const _Tp& __value, _BinaryPredicate __pred) {
   static_assert(
@@ -163,7 +170,11 @@ template <class _ForwardIterator, class _Size, class _Tp, class _BinaryPredicate
   return std::__search_n_impl(__first, __last, std::__convert_to_integral(__count), __value, __pred, __proj).first;
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator, class _Size, class _Tp = __iterator_value_type<_ForwardIterator>>
+#else
 template <class _ForwardIterator, class _Size, class _Tp>
+#endif
 [[__nodiscard__]] inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _ForwardIterator
 search_n(_ForwardIterator __first, _ForwardIterator __last, _Size __count, const _Tp& __value) {
   return std::search_n(__first, __last, std::__convert_to_integral(__count), __value, __equal_to());

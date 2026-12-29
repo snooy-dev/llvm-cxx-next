@@ -11,13 +11,14 @@
 
 // <deque>
 
-// template <class T, class Allocator, class U>
+// template <class T, class Allocator, class U = T> // default since C++26
 //   typename deque<T, Allocator>::size_type
 //   erase(deque<T, Allocator>& c, const U& value);
 
 #include "asan_testing.h"
 #include <deque>
 #include <optional>
+#include <utility>
 
 #include "test_macros.h"
 #include "test_allocator.h"
@@ -74,6 +75,13 @@ int main(int, char**) {
 
   test<std::deque<long>>();
   test<std::deque<double>>();
+
+#if TEST_STD_VER >= 26
+  using Pair         = std::pair<int, int>;
+  std::deque<Pair> c = {{1, 2}, {3, 4}, {1, 2}};
+  assert(std::erase(c, {1, 2}) == 2);
+  assert((c == std::deque<Pair>{{3, 4}}));
+#endif
 
   return 0;
 }
