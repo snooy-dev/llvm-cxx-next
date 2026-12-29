@@ -299,6 +299,14 @@ void ImplicitBoolConversionCheck::registerMatchers(MatchFinder *Finder) {
   auto IsInCompilerGeneratedFunction = hasAncestor(namedDecl(anyOf(
       isImplicit(), functionDecl(isDefaulted()), functionTemplateDecl())));
 
+  const ast_matchers::internal::VariadicDynCastAllOfMatcher<
+      Decl, CXXExpansionStmtDecl>
+      ExpansionStmt;
+  const auto BindExpansion =
+      getLangOpts().CPlusPlus26
+          ? stmt(optionally(hasAncestor(ExpansionStmt().bind("expansion"))))
+          : stmt();
+
   Finder->addMatcher(
       traverse(TK_AsIs,
                implicitCastExpr(
@@ -324,7 +332,7 @@ void ImplicitBoolConversionCheck::registerMatchers(MatchFinder *Finder) {
                    // additional parens in replacement.
                    optionally(hasParent(stmt().bind("parentStmt"))),
                    unless(isInTemplateInstantiation()),
-                   unless(IsInCompilerGeneratedFunction))
+                   unless(IsInCompilerGeneratedFunction), BindExpansion)
                    .bind("implicitCastToBool")),
       this);
 
@@ -366,48 +374,104 @@ void ImplicitBoolConversionCheck::registerMatchers(MatchFinder *Finder) {
               optionally(
                   hasParent(implicitCastExpr().bind("furtherImplicitCast"))),
               unless(isInTemplateInstantiation()),
-              unless(IsInCompilerGeneratedFunction))),
+              unless(IsInCompilerGeneratedFunction), BindExpansion)),
       this);
 }
 
 void ImplicitBoolConversionCheck::check(
     const MatchFinder::MatchResult &Result) {
-  if (const auto *CastToBool =
-          Result.Nodes.getNodeAs<ImplicitCastExpr>("implicitCastToBool")) {
-    const auto *Parent = Result.Nodes.getNodeAs<Stmt>("parentStmt");
-    handleCastToBool(CastToBool, Parent, *Result.Context);
+  const auto *Cast =
+      Result.Nodes.getNodeAs<ImplicitCastExpr>("implicitCastToBool");
+  const bool ToBool = Cast != nullptr;
+  if (!ToBool)
+    Cast = Result.Nodes.getNodeAs<ImplicitCastExpr>("implicitCastFromBool");
+  else if (shouldIgnoreCastToBool(Cast, *Result.Context))
+    return;
+
+  const auto *Parent = Result.Nodes.getNodeAs<Stmt>("parentStmt");
+  const auto *Next =
+      Result.Nodes.getNodeAs<ImplicitCastExpr>("furtherImplicitCast");
+  const QualType OtherType =
+      ToBool ? Cast->getSubExpr()->getType() : (Next ? Next : Cast)->getType();
+
+  if (const auto *Expansion =
+          Result.Nodes.getNodeAs<CXXExpansionStmtDecl>("expansion")) {
+    const SourceLocation Loc = Cast->getBeginLoc();
+    // The bindings synthesized for a destructuring expansion use the colon
+    // as their location. There is no expression to rewrite there.
+    if (Loc == Expansion->getExpansionPattern()->getColonLoc())
+      return;
+
+    // The pattern and its instantiations share source locations, even when
+    // their implicit conversions require different edits.
+    auto [It, Inserted] = ExpansionConversions.try_emplace(
+        Loc, ExpansionConversion{Expansion, Cast, Parent, OtherType});
+    auto &Conversion = It->second;
+    ++Conversion.Count;
+    if (!Inserted && (Conversion.Expansion != Expansion ||
+                      Conversion.Cast->getCastKind() != Cast->getCastKind() ||
+                      Conversion.Cast->getEndLoc() != Cast->getEndLoc() ||
+                      Conversion.OtherType != OtherType))
+      Conversion.Consistent = false;
     return;
   }
 
-  if (const auto *CastFromBool =
-          Result.Nodes.getNodeAs<ImplicitCastExpr>("implicitCastFromBool")) {
-    const auto *NextImplicitCast =
-        Result.Nodes.getNodeAs<ImplicitCastExpr>("furtherImplicitCast");
-    handleCastFromBool(CastFromBool, NextImplicitCast, *Result.Context);
+  if (ToBool)
+    handleCastToBool(Cast, Parent, *Result.Context);
+  else
+    handleCastFromBool(Cast, OtherType, *Result.Context);
+}
+
+void ImplicitBoolConversionCheck::onEndOfTranslationUnit() {
+  for (const auto &[Loc, Conversion] : ExpansionConversions) {
+    const auto *Expansion = Conversion.Expansion;
+    ASTContext &Context = Expansion->getASTContext();
+    const auto *Instances = Expansion->getInstantiations();
+    const SourceManager &SM = Context.getSourceManager();
+    const bool InBody = SM.isBeforeInTranslationUnit(
+        Expansion->getExpansionPattern()->getRParenLoc(), Loc);
+    const bool ToBool = Conversion.Cast->getType()->isBooleanType();
+    // A body edit also affects instances that didn't match. For nested
+    // expansions the inner instance count doesn't cover the outer ones.
+    if (!Conversion.Consistent ||
+        Expansion->getDeclContext()->isExpansionStmt() ||
+        (InBody && Instances &&
+         Conversion.Count < Instances->getInstantiations().size())) {
+      diag(SM.getFileLoc(Loc),
+           "implicit conversion %select{from|to}0 'bool' in an expansion "
+           "statement")
+          << ToBool;
+    } else if (ToBool) {
+      handleCastToBool(Conversion.Cast, Conversion.Parent, Context);
+    } else {
+      handleCastFromBool(Conversion.Cast, Conversion.OtherType, Context);
+    }
   }
+  ExpansionConversions.clear();
+}
+
+bool ImplicitBoolConversionCheck::shouldIgnoreCastToBool(
+    const ImplicitCastExpr *Cast, ASTContext &Context) const {
+  if (AllowPointerConditions &&
+      (Cast->getCastKind() == CK_PointerToBoolean ||
+       Cast->getCastKind() == CK_MemberPointerToBoolean) &&
+      isCastAllowedInCondition(Cast, Context)) {
+    return true;
+  }
+
+  if (AllowIntegerConditions && Cast->getCastKind() == CK_IntegralToBoolean &&
+      isCastAllowedInCondition(Cast, Context)) {
+    return true;
+  }
+
+  return AllowLogicalOperatorConversion &&
+         Cast->getCastKind() == CK_IntegralToBoolean &&
+         isLogicalOperatorResult(Cast);
 }
 
 void ImplicitBoolConversionCheck::handleCastToBool(const ImplicitCastExpr *Cast,
                                                    const Stmt *Parent,
                                                    ASTContext &Context) {
-  if (AllowPointerConditions &&
-      (Cast->getCastKind() == CK_PointerToBoolean ||
-       Cast->getCastKind() == CK_MemberPointerToBoolean) &&
-      isCastAllowedInCondition(Cast, Context)) {
-    return;
-  }
-
-  if (AllowIntegerConditions && Cast->getCastKind() == CK_IntegralToBoolean &&
-      isCastAllowedInCondition(Cast, Context)) {
-    return;
-  }
-
-  if (AllowLogicalOperatorConversion &&
-      Cast->getCastKind() == CK_IntegralToBoolean &&
-      isLogicalOperatorResult(Cast)) {
-    return;
-  }
-
   const auto Diag =
       diag(Context.getSourceManager().getFileLoc(Cast->getBeginLoc()),
            "implicit conversion %0 -> 'bool'")
@@ -424,10 +488,7 @@ void ImplicitBoolConversionCheck::handleCastToBool(const ImplicitCastExpr *Cast,
 }
 
 void ImplicitBoolConversionCheck::handleCastFromBool(
-    const ImplicitCastExpr *Cast, const ImplicitCastExpr *NextImplicitCast,
-    ASTContext &Context) {
-  const QualType DestType =
-      NextImplicitCast ? NextImplicitCast->getType() : Cast->getType();
+    const ImplicitCastExpr *Cast, QualType DestType, ASTContext &Context) {
   const auto Diag =
       diag(Context.getSourceManager().getFileLoc(Cast->getBeginLoc()),
            "implicit conversion 'bool' -> %0")
