@@ -65,10 +65,15 @@ when `-fexperimental-library` is passed:
   It supports default construction, iteration, element access, capacity queries,
   `reserve`, `shrink_to_fit`, checked, fallible and unchecked insertion at the
   back, `pop_back` and `clear`. The fallible operations return `std::optional<T&>`.
-  Only trivial copy and move operations are supported. Other constructors,
-  range operations, positional insertion and erasure, resizing, comparisons
-  and swap are pending. Constant evaluation is limited to simple cases such
-  as appending integers. The feature-test macros remain undefined.
+  For nonzero capacity, the experimental implementation requires a
+  cv-unqualified element type. Only trivial copy and move operations are
+  supported. A nontrivial move is rejected even when copying is trivial.
+  Non-scalar elements require runtime initialization for nonzero capacity
+  until `std::start_lifetime` is available. Zero capacity and simple scalar
+  operations such as appending integers support constant evaluation.
+  Other constructors, range operations, positional insertion and erasure,
+  resizing, comparisons and swap are pending. The feature-test macros
+  remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).
