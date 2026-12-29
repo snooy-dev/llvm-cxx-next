@@ -83,7 +83,12 @@ when `-fexperimental-library` is passed:
   type is implicitly convertible to the element type. If `std::ranges::size(rg)`
   is a constant expression, a size above capacity is a compile-time error
   ([LWG 4396](https://cplusplus.github.io/LWG/issue4396)). Otherwise, overflow
-  throws `std::bad_alloc`. An unsized range may be partially consumed.
+  throws `std::bad_alloc`.
+  `append_range(rg)` accepts the same input ranges. If the range exceeds the
+  remaining capacity, it throws `std::bad_alloc` even for a fixed-size array.
+  This implementation destroys any elements appended before an exception
+  and restores the original size. Both operations can consume part of an
+  unsized range. Moves from the source are not undone.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
@@ -95,7 +100,7 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Other constructors, range operations, positional insertion and erasure,
+  Other constructors, range assignment, positional insertion and erasure,
   comparisons and swap are pending. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used

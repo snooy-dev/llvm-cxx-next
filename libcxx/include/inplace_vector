@@ -153,20 +153,9 @@ public:
   template <_ContainerCompatibleRange<_Tp> _Range>
   constexpr inplace_vector(from_range_t, _Range&& __rg) : inplace_vector() {
     // LWG 4396: a constant range size exceeding the capacity is ill-formed.
-    if constexpr (requires { typename bool_constant<ranges::size(__rg) <= _Cap>; }) {
+    if constexpr (requires { typename bool_constant<ranges::size(__rg) <= _Cap>; })
       static_assert(ranges::size(__rg) <= _Cap, "inplace_vector: range size exceeds capacity");
-    } else if constexpr (ranges::sized_range<_Range>) {
-      if (std::__to_unsigned_like(ranges::size(__rg)) > capacity())
-        std::__throw_bad_alloc();
-    }
-
-    auto __first = ranges::begin(__rg);
-    auto __last  = ranges::end(__rg);
-    for (; __first != __last; ++__first) {
-      if (size() == capacity())
-        std::__throw_bad_alloc();
-      unchecked_emplace_back(*__first);
-    }
+    append_range(__rg);
   }
 
   constexpr inplace_vector(const inplace_vector&)
@@ -283,6 +272,36 @@ public:
 
   constexpr reference push_back(const _Tp& __x) { return emplace_back(__x); }
   constexpr reference push_back(_Tp&& __x) { return emplace_back(std::move(__x)); }
+
+  template <_ContainerCompatibleRange<_Tp> _Range>
+  constexpr void append_range(_Range&& __rg) {
+    if constexpr (ranges::sized_range<_Range>) {
+      if (std::__to_unsigned_like(ranges::size(__rg)) > capacity() - size())
+        std::__throw_bad_alloc();
+    }
+
+    auto __first = ranges::begin(__rg);
+    auto __last  = ranges::end(__rg);
+    if constexpr (_Cap == 0) {
+      if (__first != __last)
+        std::__throw_bad_alloc();
+    } else {
+      // The input may refer to this vector. Keep its original end until traversal finishes.
+      size_type __new_size = size();
+      auto __guard = std::__make_exception_guard([this, &__new_size] {
+        while (__new_size > size())
+          std::destroy_at(data() + --__new_size);
+      });
+      for (; __first != __last; ++__first) {
+        if (__new_size == capacity())
+          std::__throw_bad_alloc();
+        std::construct_at(data() + __new_size, *__first);
+        ++__new_size;
+      }
+      this->__size_ = __new_size;
+      __guard.__complete();
+    }
+  }
 
   constexpr void pop_back() noexcept {
     _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::pop_back called on an empty vector");
