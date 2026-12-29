@@ -157,11 +157,16 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
         !Context.Idents.get(OverrideSpelling).hasMacroDefinition())
       return;
 
-    Diag << FixItHint::CreateInsertion(
-        Lexer::getLocForEndOfToken(
-            Method->getTypeSourceInfo()->getTypeLoc().getEndLoc(), 0, Sources,
-            getLangOpts()),
-        (" " + OverrideSpelling).str());
+    const SourceLocation InsertLoc = Lexer::getLocForEndOfToken(
+        Method->getTypeSourceInfo()->getTypeLoc().getEndLoc(), 0, Sources,
+        getLangOpts());
+    std::string Insertion = (" " + OverrideSpelling).str();
+    Token NextToken;
+    if (InsertLoc.isValid() &&
+        !Lexer::getRawToken(InsertLoc, NextToken, Sources, getLangOpts()) &&
+        NextToken.is(tok::raw_identifier))
+      Insertion += ' ';
+    Diag << FixItHint::CreateInsertion(InsertLoc, Insertion);
   }
 
   if (HasFinal && HasOverride && !AllowOverrideAndFinal)
