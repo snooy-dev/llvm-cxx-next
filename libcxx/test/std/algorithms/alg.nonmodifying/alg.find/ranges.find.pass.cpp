@@ -17,10 +17,12 @@
 // ADDITIONAL_COMPILE_FLAGS(has-fconstexpr-steps): -fconstexpr-steps=20000000
 // ADDITIONAL_COMPILE_FLAGS(has-fconstexpr-ops-limit): -fconstexpr-ops-limit=80000000
 
-// template<input_iterator I, sentinel_for<I> S, class T, class Proj = identity>
+// template<input_iterator I, sentinel_for<I> S, class Proj = identity,
+//          class T = projected_value_t<I, Proj>>                   // since C++26
 //   requires indirect_binary_predicate<ranges::equal_to, projected<I, Proj>, const T*>
 //   constexpr I ranges::find(I first, S last, const T& value, Proj proj = {});
-// template<input_range R, class T, class Proj = identity>
+// template<input_range R, class Proj = identity,
+//          class T = projected_value_t<iterator_t<R>, Proj>>       // since C++26
 //   requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<R>, Proj>, const T*>
 //   constexpr borrowed_iterator_t<R>
 //     ranges::find(R&& r, const T& value, Proj proj = {});
@@ -37,6 +39,7 @@
 #include "almost_satisfies_types.h"
 #include "sized_allocator.h"
 #include "test_iterators.h"
+#include "test_macros.h"
 #include "type_algorithms.h"
 
 struct NotEqualityComparable {};
@@ -126,7 +129,37 @@ public:
   bool operator==(const TriviallyComparable&) const = default;
 };
 
+template <class T>
+concept CanFindBraced = requires(T (&a)[1]) { std::ranges::find(a, {1}); };
+template <class T>
+concept CanFindBracedIt = requires(T* it) { std::ranges::find(it, it, {1}); };
+static_assert(CanFindBraced<int> == (TEST_STD_VER >= 26));
+static_assert(CanFindBracedIt<int> == (TEST_STD_VER >= 26));
+static_assert(!CanFindBraced<int*>);
+static_assert(!CanFindBracedIt<int*>);
+
 constexpr bool test() {
+#if TEST_STD_VER >= 26
+  {
+    struct Point {
+      int x, y;
+      bool operator==(const Point&) const = default;
+    };
+    struct Item {
+      Point point;
+    };
+    Item a[] = {{{}}, {{1, 2}}, {{1, 2}}};
+    assert(std::ranges::find(a, {1, 2}, &Item::point) == a + 1);
+    assert(std::ranges::find(a, a + 3, {1, 2}, &Item::point) == a + 1);
+    assert(std::ranges::find(a, {}, &Item::point) == a);
+    assert(std::ranges::find(a, a + 3, {2, 1}, &Item::point) == a + 3);
+    int values[] = {1};
+    assert(std::ranges::find(values, 1.5) == values + 1);
+    assert(std::ranges::find(values, values + 1, 1.5) == values + 1);
+    std::vector<bool> bits = {false, true};
+    assert(std::ranges::find(bits, {true}) == bits.begin() + 1);
+  }
+#endif
   types::for_each(types::type_list<char, wchar_t, int, long, TriviallyComparable<char>, TriviallyComparable<wchar_t>>{},
                   []<class T> {
                     types::for_each(types::cpp20_input_iterator_list<T*>{}, []<class Iter> {
