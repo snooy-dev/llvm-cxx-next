@@ -2488,6 +2488,15 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
     case Stmt::OpaqueValueExprClass:
       return Block;
 
+    case Stmt::PackIndexingExprClass: {
+      auto *PIE = cast<PackIndexingExpr>(S);
+      if (PIE->isInstantiationDependent())
+        return VisitStmt(S, asc);
+      // Only the selected expression is evaluated. The syntactic children
+      // are the unexpanded pack and the constant index.
+      return Visit(PIE->getSelectedExpr(), asc, ExternallyDestructed);
+    }
+
     case Stmt::PseudoObjectExprClass:
       return VisitPseudoObjectExpr(cast<PseudoObjectExpr>(S));
 
@@ -3174,14 +3183,17 @@ CFGBlock *CFGBuilder::VisitDeclSubExpr(DeclStmt *DS) {
   // If we bind to a tuple-like type, we iterate over the HoldingVars, and
   // create a DeclStmt for each of them.
   if (const auto *DD = dyn_cast<DecompositionDecl>(VD)) {
-    for (auto *BD : llvm::reverse(DD->bindings())) {
-      if (auto *VD = BD->getHoldingVar()) {
-        DeclGroupRef DG(VD);
-        DeclStmt *DSNew =
-            new (Context) DeclStmt(DG, VD->getLocation(), GetEndLoc(VD));
-        cfg->addSyntheticDeclStmt(DSNew, DS);
-        Block = VisitDeclSubExpr(DSNew);
-      }
+    SmallVector<VarDecl *> HoldingVars;
+    for (auto *BD : DD->flat_bindings())
+      if (auto *HoldingVar = BD->getHoldingVar())
+        HoldingVars.push_back(HoldingVar);
+
+    for (auto *VD : llvm::reverse(HoldingVars)) {
+      DeclGroupRef DG(VD);
+      DeclStmt *DSNew =
+          new (Context) DeclStmt(DG, VD->getLocation(), GetEndLoc(VD));
+      cfg->addSyntheticDeclStmt(DSNew, DS);
+      Block = VisitDeclSubExpr(DSNew);
     }
   }
 
