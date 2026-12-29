@@ -8637,8 +8637,13 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
     }
     return this->emitGetPtrLocal(Offset, E) && maybePopPtr();
   }
-  // Global variables.
-  if (auto GlobalIndex = P.getGlobal(D)) {
+  // The global index also contains local constexpr variables. A reference to
+  // an automatic object needs the enclosing invocation's capture instead.
+  const auto *DRE = dyn_cast_if_present<DeclRefExpr>(E);
+  const auto *VD = dyn_cast<VarDecl>(D);
+  bool IsCapturedLocalRef = DRE && DRE->refersToEnclosingVariableOrCapture() &&
+                            VD && VD->getLocalConstexprReferent();
+  if (auto GlobalIndex = P.getGlobal(D); GlobalIndex && !IsCapturedLocalRef) {
     if (IsReference) {
       if (!Ctx.getLangOpts().CPlusPlus11)
         return this->emitGetGlobal(classifyPrim(E), *GlobalIndex, E);
@@ -8687,10 +8692,11 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
     }
   }
 
-  if (const auto *DRE = dyn_cast_if_present<DeclRefExpr>(E);
-      DRE && DRE->refersToEnclosingVariableOrCapture()) {
-    if (const auto *VD = dyn_cast<VarDecl>(D); VD && VD->isInitCapture())
+  if (DRE && DRE->refersToEnclosingVariableOrCapture() && VD) {
+    if (VD->isInitCapture())
       return revisit(VD);
+    if (IsCapturedLocalRef)
+      return DiscardResult || this->emitDummyPtr(D, E, /*CU=*/true);
   }
 
   if (const auto *BD = dyn_cast<BindingDecl>(D))
@@ -8705,7 +8711,6 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
 
   // Try to lazily visit (or emit dummy pointers for) declarations
   // we haven't seen yet.
-  const auto *VD = dyn_cast<VarDecl>(D);
   if (!VD)
     return this->emitError(E);
 

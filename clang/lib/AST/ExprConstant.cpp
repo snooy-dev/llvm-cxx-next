@@ -2087,6 +2087,40 @@ bool isGlobalLValue(const ValueDecl *D, const Expr *E) {
   llvm_unreachable("Unhandled stmt kind in switch with default?");
 }
 
+// An automatic object declared inside a GNU statement expression in the
+// initializer does not survive initialization, even in the same function.
+static bool declaresLocalObject(const Stmt *S, const VarDecl *Object) {
+  if (!S)
+    return false;
+  if (const auto *DS = dyn_cast<DeclStmt>(S))
+    if (llvm::is_contained(DS->decls(), Object))
+      return true;
+  return llvm::any_of(S->children(), [Object](const Stmt *Child) {
+    return declaresLocalObject(Child, Object);
+  });
+}
+
+bool canBindConstexprReferenceToLocal(const LangOptions &LangOpts,
+                                      const ValueDecl *InitializingDecl,
+                                      const ValueDecl *Base) {
+  if (!LangOpts.CPlusPlus26)
+    return false;
+
+  const auto *Ref = dyn_cast_if_present<VarDecl>(InitializingDecl);
+  const auto *Object = dyn_cast_if_present<VarDecl>(Base);
+  if (!Ref || !Ref->isConstexpr() || !Ref->getType()->isReferenceType() ||
+      !Ref->hasLocalStorage() || !Object || !Object->isConstexpr() ||
+      Object->getType()->isReferenceType() || !Object->hasLocalStorage())
+    return false;
+
+  // C++26 [expr.const.init] permits a reference to a constexpr-referenceable
+  // object. Ordinary block scopes share a DeclContext, but a lambda's call
+  // operator has its own.
+  const auto *FD = Ref->getDeclContext()->getEnclosingFunction();
+  return FD && FD == Object->getDeclContext()->getEnclosingFunction() &&
+         !declaresLocalObject(Ref->getInit(), Object);
+}
+
 static const ValueDecl *GetLValueBaseDecl(const LValue &LVal) {
   return LVal.Base.dyn_cast<const ValueDecl*>();
 }
@@ -2270,7 +2304,8 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
 static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
                                           QualType Type, const LValue &LVal,
                                           ConstantExprKind Kind,
-                                          CheckedTemporaries &CheckedTemps) {
+                                          CheckedTemporaries &CheckedTemps,
+                                          const ValueDecl *InitDecl = nullptr) {
   bool IsReferenceType = Type->isReferenceType();
 
   APValue::LValueBase Base = LVal.getLValueBase();
@@ -2313,10 +2348,12 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
     return false;
   }
 
-  // Check that the object is a global. Note that the fake 'this' object we
-  // manufacture when checking potential constant expressions is conservatively
-  // assumed to be global here.
-  if (!IsGlobalLValue(Base)) {
+  // A local created by a call during evaluation cannot outlive that call.
+  // The fake 'this' object used for potential constant expressions is
+  // conservatively assumed to be global here.
+  if (!IsGlobalLValue(Base) && (LVal.getLValueCallIndex() ||
+                                !canBindConstexprReferenceToLocal(
+                                    Info.getLangOpts(), InitDecl, BaseVD))) {
     if (Info.getLangOpts().CPlusPlus11) {
       Info.FFDiag(Loc, diag::note_constexpr_non_global, 1)
           << IsReferenceType << !Designator.Entries.empty() << !!BaseVD
@@ -2342,7 +2379,7 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
   }
   assert((Info.checkingPotentialConstantExpression() ||
           LVal.getLValueCallIndex() == 0) &&
-         "have call index for global lvalue");
+         "have call index for constant lvalue");
 
   if (LVal.allowConstexprUnknown()) {
     if (BaseVD) {
@@ -2609,8 +2646,12 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
       CERK == CheckEvaluationResultKind::ConstantExpression) {
     LValue LVal;
     LVal.setFrom(Info.Ctx, Value);
+    const ValueDecl *InitializingDecl =
+        &Value == Info.EvaluatingDeclValue
+            ? Info.EvaluatingDecl.dyn_cast<const ValueDecl *>()
+            : nullptr;
     return CheckLValueConstantExpression(Info, DiagLoc, Type, LVal, Kind,
-                                         CheckedTemps);
+                                         CheckedTemps, InitializingDecl);
   }
 
   if (Value.isMemberPointer() &&
@@ -4902,6 +4943,7 @@ static CompleteObject findCompleteObject(EvalInfo &Info, const Expr *E,
     // When binding to a reference, the variable does not need to be constexpr
     // or have constant initalization.
     if (AK != clang::AK_Dereference &&
+        !(LVal.allowConstexprUnknown() && VD->getLocalConstexprReferent()) &&
         !evaluateVarDeclInit(Info, E, VD, Frame, LVal.getLValueVersion(),
                              BaseVal))
       return CompleteObject();
@@ -9776,8 +9818,15 @@ bool LValueExprEvaluator::VisitDeclRefExpr(const DeclRefExpr *E) {
   if (isa<FunctionDecl, MSGuidDecl, TemplateParamObjectDecl,
           UnnamedGlobalConstantDecl>(D))
     return Success(cast<ValueDecl>(D));
-  if (const VarDecl *VD = dyn_cast<VarDecl>(D))
+  if (const VarDecl *VD = dyn_cast<VarDecl>(D)) {
+    if (E->refersToEnclosingVariableOrCapture() &&
+        VD->getLocalConstexprReferent()) {
+      Result.set(VD);
+      Result.AllowConstexprUnknown = true;
+      return true;
+    }
     return VisitVarDecl(E, VD);
+  }
   if (const BindingDecl *BD = dyn_cast<BindingDecl>(D))
     return Visit(BD->getBinding());
   return Error(E);
