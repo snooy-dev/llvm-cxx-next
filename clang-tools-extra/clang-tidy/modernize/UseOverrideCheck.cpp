@@ -137,9 +137,25 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
       return {};
     ArrayRef<Token> Rest = Tokens.drop_front();
     ArrayRef<Token> Body = MI->tokens();
+    const size_t Depth = Active.size();
+    // [cpp.rescan] can pair an object-like macro's replacement name with
+    // the argument list following the alias.
+    while (MI->isObjectLike() && Body.size() == 1 &&
+           Body.front().is(tok::identifier) && !Rest.empty() &&
+           Rest.front().is(tok::l_paren)) {
+      Active.push_back(MI);
+      MI = PP.getMacroDefinitionAtLoc(Body.front().getIdentifierInfo(), Loc)
+               .getMacroInfo();
+      if (!MI || MI->isBuiltinMacro() || llvm::is_contained(Active, MI))
+        return {};
+      Body = MI->tokens();
+    }
     const MacroInfo *BodyOwner = MI;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
+      if (Active.size() != Depth &&
+          (Body.empty() || Body.front().isNot(tok::l_square)))
+        return {};
       ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
       if (Args.empty())
         return {};
@@ -153,7 +169,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
     }
     Active.push_back(MI);
     SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
-    Active.pop_back();
+    Active.truncate(Depth);
     if (AttrEnd.isInvalid())
       return {};
     if (!Body.empty()) {
