@@ -9,6 +9,10 @@
 #define UNUSED __attribute__((unused))
 #define ATTR [[clang::nonblocking]]
 #define TYPE_ATTR(X) [[X]]
+#define ALIAS TYPE_ATTR
+#define NESTED_ALIAS ALIAS
+#define ATTR_BODY(X) [[X]] = delete("combined")
+#define BODY_ALIAS ATTR_BODY
 #define ID(X) X
 #define COMBINED noexcept = delete("combined")
 #define ATTR_AND_DELETE ATTR = delete("combined attribute")
@@ -27,6 +31,8 @@ struct Base {
   virtual void j() = delete;
   virtual void k() = delete;
   virtual void l() = delete;
+  virtual void m() = delete;
+  virtual void n() = delete;
 };
 
 struct Derived : Base {
@@ -57,6 +63,14 @@ struct Derived : Base {
   void l() PASS(ATTR) = delete("forwarded attribute");
   // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
   // CHECK-FIXES: void l() PASS(ATTR) override = delete("forwarded attribute");
+
+  virtual void m() ALIAS(clang::nonblocking) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void m() ALIAS(clang::nonblocking) override = delete("reason");
+
+  void n()NESTED_ALIAS(clang::nonblocking(true))DELETED("nested alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void n()NESTED_ALIAS(clang::nonblocking(true)) override DELETED("nested alias");
 };
 
 #undef TYPE_ATTR
@@ -85,5 +99,10 @@ struct Uneditable : Base {
   virtual void j() JOIN(_ATTR) = delete("pasted");
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: virtual void j() JOIN(_ATTR) = delete("pasted");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void k() BODY_ALIAS(clang::nonblocking);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void k() BODY_ALIAS(clang::nonblocking);
   // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
