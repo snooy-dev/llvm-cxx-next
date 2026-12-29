@@ -82,6 +82,10 @@ int main(int, char**) {
   expect_throw<std::bad_alloc>([&] { empty.resize(1, 42); });
   assert(empty.empty());
 
+  std::inplace_vector<int[2], 0> arrays;
+  expect_throw<std::bad_alloc>([&] { arrays.resize(1); });
+  assert(arrays.empty());
+
   test_rollback([](auto& v, std::size_t n) { v.resize(n); }, 0);
   assert(Element::destroyed == 5);
   test_rollback([](auto& v, std::size_t n) { v.resize(n, v.back()); }, 23);

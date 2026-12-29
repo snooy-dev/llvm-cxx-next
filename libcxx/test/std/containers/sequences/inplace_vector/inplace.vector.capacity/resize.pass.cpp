@@ -47,6 +47,10 @@ constexpr bool test() {
   empty.resize(0, 1);
   assert(empty.empty());
 
+  std::inplace_vector<int[2], 0> arrays;
+  arrays.resize(0);
+  assert(arrays.empty());
+
   std::inplace_vector<int, 1> one;
   one.resize(1);
   assert(one.front() == 0);

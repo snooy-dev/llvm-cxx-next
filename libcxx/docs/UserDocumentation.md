@@ -72,6 +72,11 @@ when `-fexperimental-library` is passed:
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
+  For bounded array elements such as `int[2]`, a vector with nonzero capacity
+  can be constructed empty, but `emplace_back()` and `resize(n)` fail to compile
+  even when `n` is zero. These calls require
+  [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
+  With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
   Other constructors, range operations, positional insertion and erasure,
   comparisons and swap are pending. The feature-test macros remain undefined.
 
