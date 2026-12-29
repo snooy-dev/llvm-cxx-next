@@ -64,3 +64,46 @@ void bindingPack() {
   Pair p{11, 12};
   clang_analyzer_eval(second(p) == 12); // expected-warning {{TRUE}}
 }
+
+struct TuplePair {
+  int x, y;
+  int order = 0;
+
+  template <__SIZE_TYPE__ I> int &get() {
+    order = 10 * order + I + 1;
+    return I == 0 ? x : y;
+  }
+};
+
+namespace std {
+template <class> struct tuple_size;
+template <> struct tuple_size<TuplePair> {
+  static constexpr __SIZE_TYPE__ value = 2;
+};
+template <__SIZE_TYPE__, class> struct tuple_element;
+template <__SIZE_TYPE__ I> struct tuple_element<I, TuplePair> {
+  using type = int;
+};
+} // namespace std
+
+template <class T> int indexed(T &p) {
+  auto &[...members] = p;
+  return members...[1];
+}
+
+template <class T> int ordinary(T &p) {
+  auto &[a, b] = p;
+  return b;
+}
+
+void tupleBindingPack() {
+  TuplePair p{4, 7};
+  clang_analyzer_eval(indexed(p) == 7); // expected-warning {{TRUE}}
+  clang_analyzer_eval(p.order == 12);   // expected-warning {{TRUE}}
+}
+
+void tupleBindingControl() {
+  TuplePair p{4, 7};
+  clang_analyzer_eval(ordinary(p) == 7); // expected-warning {{TRUE}}
+  clang_analyzer_eval(p.order == 12);    // expected-warning {{TRUE}}
+}
