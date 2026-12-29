@@ -72,6 +72,13 @@ when `-fexperimental-library` is passed:
   the initializer-list constructor, so `V{3}` contains one element and `V{3, 7}`
   contains two. All three constructors throw `std::bad_alloc` if the requested
   size exceeds capacity.
+  The iterator-pair constructor accepts two input iterators of the same type.
+  It constructs each element directly from the dereferenced iterator and
+  throws `std::bad_alloc` on overflow. For random-access iterators the
+  constructor checks the distance before reading elements. This requires
+  the distance to fit in the iterator's `difference_type`. For other iterator
+  categories it checks capacity as it goes, so overflow can leave part of
+  the input consumed. Construction with `std::from_range` remains pending.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
