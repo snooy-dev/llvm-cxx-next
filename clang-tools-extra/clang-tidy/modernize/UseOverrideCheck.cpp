@@ -106,9 +106,10 @@ static ArrayRef<Token> consumeGroup(ArrayRef<Token> &Tokens,
 
 // TypeLoc can end before the function type attributes in [dcl.fct].
 // They precede 'override', unlike GNU attributes and the deleted body.
-static SourceLocation
-skipAttributes(ArrayRef<Token> &Tokens, SourceLocation Loc, Preprocessor &PP,
-               SmallVectorImpl<const MacroInfo *> &Active) {
+static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
+                                     SourceLocation Loc, Preprocessor &PP,
+                                     SmallVectorImpl<const MacroInfo *> &Active,
+                                     const MacroInfo *Owner = nullptr) {
   SourceLocation End = Loc;
   while (!Tokens.empty()) {
     if (Tokens.front().is(tok::l_square)) {
@@ -118,17 +119,25 @@ skipAttributes(ArrayRef<Token> &Tokens, SourceLocation Loc, Preprocessor &PP,
       End = Attr.back().getEndLoc();
       continue;
     }
-    if (Tokens.front().isNot(tok::identifier))
-      break;
-
     const Token &Name = Tokens.front();
-    const MacroInfo *MI =
-        PP.getMacroDefinitionAtLoc(Name.getIdentifierInfo(), Loc)
-            .getMacroInfo();
-    if (!MI || llvm::is_contained(Active, MI))
+    if (Name.is(tok::equal))
+      break;
+    if (!Name.isOneOf(tok::identifier, tok::kw___attribute))
+      return {};
+
+    // [cpp.subst] and [cpp.concat] precede rescanning for macro names.
+    const IdentifierInfo *II = Name.getIdentifierInfo();
+    if (Owner && (Owner->getParameterNum(II) >= 0 ||
+                  (Tokens.size() > 1 && Tokens[1].is(tok::hashhash))))
+      return {};
+    const MacroInfo *MI = PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
+    if (!MI && Name.is(tok::kw___attribute))
+      break;
+    if (!MI || MI->isBuiltinMacro() || llvm::is_contained(Active, MI))
       return {};
     ArrayRef<Token> Rest = Tokens.drop_front();
     ArrayRef<Token> Body = MI->tokens();
+    const MacroInfo *BodyOwner = MI;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
       ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
@@ -137,11 +146,13 @@ skipAttributes(ArrayRef<Token> &Tokens, SourceLocation Loc, Preprocessor &PP,
       MacroEnd = Args.back().getEndLoc();
       if (MI->getNumParams() == 1 && Body.size() == 1 &&
           Body.front().is(tok::identifier) &&
-          Body.front().getIdentifierInfo() == MI->params().front())
+          Body.front().getIdentifierInfo() == MI->params().front()) {
         Body = Args.drop_front().drop_back();
+        BodyOwner = Owner;
+      }
     }
     Active.push_back(MI);
-    SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active);
+    SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
     Active.pop_back();
     if (AttrEnd.isInvalid())
       return {};

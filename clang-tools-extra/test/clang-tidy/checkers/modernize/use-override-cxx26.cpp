@@ -15,6 +15,9 @@
 #define SELECT(ATTR, FALLBACK) ATTR
 #define FORWARD(ATTR, ...) ID(ATTR)
 #define PASS(ATTR) ATTR
+#define PREFIX = delete
+#define PREFIX_ATTR ATTR
+#define JOIN(X) PREFIX ## X
 
 struct Base {
   virtual void f() = delete("");
@@ -77,5 +80,10 @@ struct Uneditable : Base {
   virtual void i() FORWARD(DELETED("nested"), 0);
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: virtual void i() FORWARD(DELETED("nested"), 0);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void j() JOIN(_ATTR) = delete("pasted");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void j() JOIN(_ATTR) = delete("pasted");
   // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
