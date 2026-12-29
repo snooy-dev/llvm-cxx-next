@@ -25,3 +25,38 @@ int a[:>={1};
 using T=[:a_long_reflection_name_that_exceeds_the_limit:];
 // CHECK: using T = [:
 // CHECK: a_long_reflection_name_that_exceeds_the_limit:]
+
+auto a1=^\
+^int;
+// CHECK: auto a1 = ^^int;
+#define REF ^\
+^int
+// CHECK: #define REF ^^int
+auto a2=^\
+\
+^int;
+// CHECK: auto a2 = ^^int;
+auto b=^ \
+^int;
+// CHECK: auto b = ^ ^int;
+auto c=^\
+ ^int;
+// CHECK: auto c = ^ ^int;
+auto d=^\
+/*gap*/^int;
+// CHECK: auto d = ^/*gap*/ ^int;
+
+auto p=[\
+:r:\
+]{};
+// CHECK: auto p = [: r :] {};
+auto u=[\
+:::r:]{};
+// CHECK: auto u = [::: r :] {};
+auto v=[::\
+:r:]{};
+// CHECK: auto v = [::: r :] {};
+auto w=[ \
+:r:\
+ ];
+// CHECK: auto w = [ :r: ];

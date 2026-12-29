@@ -15,6 +15,7 @@
 #include "TokenAnnotator.h"
 #include "FormatToken.h"
 #include "clang/Basic/TokenKinds.h"
+#include "clang/Lex/Lexer.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Debug.h"
 
@@ -4373,6 +4374,13 @@ void TokenAnnotator::calculateFormattingInformation(AnnotatedLine &Line) const {
            Scope->Previous->TokenText == "[" &&
            Scope->Next->TokenText == ":")) {
         Current->SpacesRequiredBefore = Current->hasWhitespaceBefore();
+        if (Current->NewlinesBefore && !Current->HasUnescapedNewline) {
+          // Phase 2 removes escaped newlines before tokenization [lex.phases].
+          const char *AfterPrev = Prev->TokenText.end();
+          const auto Next = Lexer::getCharAndSizeNoWarn(AfterPrev, LangOpts);
+          Current->SpacesRequiredBefore =
+              AfterPrev + Next.Size - 1 != Current->TokenText.begin();
+        }
         if (!Current->SpacesRequiredBefore) {
           Current->MustBreakBefore = false;
           Current->CanBreakBefore = false;
