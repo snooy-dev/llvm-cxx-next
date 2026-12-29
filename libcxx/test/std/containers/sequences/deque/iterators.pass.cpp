@@ -50,6 +50,9 @@ TEST_CONSTEXPR_CXX26 bool test() {
     static_assert(!std::is_convertible<C::const_iterator, C::iterator>::value, "");
     assert(c.begin() == c.end());
     assert(c.cbegin() == c.cend());
+    assert(d.rbegin() == d.rend());
+    assert(c.rbegin() == c.rend());
+    assert(c.crbegin() == c.crend());
 
     for (int i = -1; i < 40; ++i)
       d.push_back(Element{i, {}});
@@ -74,6 +77,41 @@ TEST_CONSTEXPR_CXX26 bool test() {
       ++count;
     }
     assert(count == 40);
+
+    ASSERT_SAME_TYPE(decltype(*d.rbegin()), Element&);
+    ASSERT_SAME_TYPE(decltype(*c.rbegin()), const Element&);
+    ASSERT_SAME_TYPE(decltype(*d.crbegin()), const Element&);
+    assert(d.rbegin().base() == d.end());
+    assert(d.rend().base() == d.begin());
+    count = 0;
+    for (auto it = d.rbegin(); it != d.rend(); ++it) {
+      assert(it->value == 39 - count);
+      ++it->value;
+      ++count;
+    }
+    assert(count == 40);
+
+    count = 0;
+    for (auto it = c.rbegin(); it != c.rend(); ++it) {
+      assert(it->value == 40 - count);
+      ++count;
+    }
+    assert(count == 40);
+
+    auto last = d.rend();
+    --last;
+    assert(last->value == 1);
+    ++last;
+    assert(last == d.rend());
+
+    auto pos = c.end();
+    for (auto it = c.crbegin(); it != c.crend(); ++it) {
+      auto old = pos--;
+      assert(old == it.base());
+      assert(pos->value == it->value);
+    }
+    assert(pos == c.begin());
+    assert(c.crend().base() == c.begin());
   }
   {
     typedef std::deque<int, min_allocator<int>> C;
