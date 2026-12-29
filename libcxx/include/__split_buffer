@@ -876,7 +876,20 @@ _LIBCPP_CONSTEXPR_SINCE_CXX20 void __split_buffer<_Tp, _Allocator, _Layout>::emp
       difference_type __d = __back_spare();
       __d                 = (__d + 1) / 2;
       auto __new_end      = __end + __d;
-      __set_valid_range(std::move_backward(begin(), __end, __new_end), __new_end);
+#if _LIBCPP_STD_VER >= 26
+      if consteval {
+        // The destination includes uninitialized storage. Relocate from the back so overlapping slots are free.
+        for (pointer __it = __end; __it != begin();) {
+          --__it;
+          __alloc_traits::construct(__get_allocator(), std::__to_address(__it + __d), std::move(*__it));
+          __alloc_traits::destroy(__get_allocator(), std::__to_address(__it));
+        }
+        __set_valid_range(begin() + __d, __new_end);
+      } else
+#endif
+      {
+        __set_valid_range(std::move_backward(begin(), __end, __new_end), __new_end);
+      }
     } else {
       size_type __c = std::max<size_type>(2 * capacity(), 1);
       __split_buffer<value_type, allocator_type, _Layout> __t(__c, (__c + 3) / 4, __get_allocator());
@@ -897,7 +910,18 @@ _LIBCPP_CONSTEXPR_SINCE_CXX20 void __split_buffer<_Tp, _Allocator, _Layout>::emp
     if (__front_spare() > 0) {
       difference_type __d = __front_spare();
       __d                 = (__d + 1) / 2;
-      __end               = std::move(begin(), __end, begin() - __d);
+#if _LIBCPP_STD_VER >= 26
+      if consteval {
+        for (pointer __it = begin(); __it != __end; ++__it) {
+          __alloc_traits::construct(__get_allocator(), std::__to_address(__it - __d), std::move(*__it));
+          __alloc_traits::destroy(__get_allocator(), std::__to_address(__it));
+        }
+        __end -= __d;
+      } else
+#endif
+      {
+        __end = std::move(begin(), __end, begin() - __d);
+      }
       __set_valid_range(begin() - __d, __end);
     } else {
       size_type __c = std::max<size_type>(2 * capacity(), 1);
