@@ -34,7 +34,6 @@ namespace std {
 #    include <__cstddef/ptrdiff_t.h>
 #    include <__cstddef/size_t.h>
 #    include <__fwd/optional.h>
-#    include <__iterator/concepts.h>
 #    include <__iterator/iterator_traits.h>
 #    include <__iterator/reverse_iterator.h>
 #    include <__memory/construct_at.h>
@@ -134,7 +133,7 @@ public:
   template <class _InputIterator>
     requires __has_input_iterator_category<_InputIterator>::value
   constexpr inplace_vector(_InputIterator __first, _InputIterator __last) : inplace_vector() {
-    if constexpr (sized_sentinel_for<_InputIterator, _InputIterator>) {
+    if constexpr (__has_random_access_iterator_category<_InputIterator>::value) {
       if (std::__to_unsigned_like(__last - __first) > capacity())
         std::__throw_bad_alloc();
     }

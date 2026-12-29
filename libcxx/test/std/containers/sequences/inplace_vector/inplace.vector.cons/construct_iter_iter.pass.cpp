@@ -15,6 +15,7 @@
 #include <inplace_vector>
 
 #include <cassert>
+#include <climits>
 #include <iterator>
 #include <memory>
 #include <type_traits>
@@ -24,6 +25,51 @@
 using V = std::inplace_vector<int, 3>;
 static_assert(!std::is_constructible_v<V, cpp17_output_iterator<int*>, cpp17_output_iterator<int*>>);
 static_assert(!std::is_constructible_v<V, int*, const int*>);
+
+// Forward iteration neither requires subtraction nor guarantees that a range's
+// length fits in difference_type.
+template <bool Sized>
+struct Forward {
+  int* p = nullptr;
+
+  constexpr int& operator*() const { return *p; }
+  constexpr int* operator->() const { return p; }
+  constexpr Forward& operator++() {
+    ++p;
+    return *this;
+  }
+  constexpr Forward operator++(int) {
+    auto old = *this;
+    ++*this;
+    return old;
+  }
+  friend constexpr bool operator==(Forward, Forward) = default;
+
+  template <class Offset>
+  constexpr auto operator-(Offset n) const {
+    return Forward{p - n};
+  }
+
+  friend constexpr signed char operator-(Forward x, Forward y)
+    requires Sized
+  {
+    auto n = x.p - y.p;
+    return n > SCHAR_MAX ? -1 : static_cast<signed char>(n);
+  }
+};
+
+template <bool Sized>
+struct std::iterator_traits<Forward<Sized>> {
+  using iterator_category = std::forward_iterator_tag;
+  using value_type        = int;
+  using difference_type   = signed char;
+  using pointer           = int*;
+  using reference         = int&;
+};
+
+static_assert(std::forward_iterator<Forward<false>>);
+static_assert(std::forward_iterator<Forward<true>>);
+static_assert(std::sized_sentinel_for<Forward<true>, Forward<true>>);
 
 template <class Iter>
 constexpr void test_iterators() {
@@ -39,7 +85,13 @@ constexpr void test_iterators() {
 constexpr bool test() {
   test_iterators<int*>();
   test_iterators<forward_iterator<int*>>();
+  test_iterators<Forward<false>>();
   test_iterators<cpp17_input_iterator<int*>>();
+
+  int a[128] = {};
+  a[127]     = 42;
+  std::inplace_vector<int, 128> narrow(Forward<true>{a}, Forward<true>{a + 128});
+  assert(narrow.size() == 128 && narrow.back() == 42);
 
   V count(2);
   V fill(2, 9);
