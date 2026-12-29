@@ -1239,7 +1239,7 @@ template<class InputIterator, class Size, class Function>
     constexpr InputIterator     // constexpr since C++20
     for_each_n(InputIterator first, Size n, Function f); // C++17
 
-template <class InputIterator, class T>
+template <class InputIterator, class T = iterator_traits<InputIterator>::value_type> // default since C++26
     constexpr InputIterator     // constexpr since C++20
     find(InputIterator first, InputIterator last, const T& value);
 
