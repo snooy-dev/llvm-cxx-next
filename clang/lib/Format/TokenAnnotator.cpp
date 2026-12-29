@@ -4890,7 +4890,7 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
     if (Right.isNot(TT_OverloadedOperatorLParen))
       return false;
   }
-  if (Right.is(tok::ellipsis)) {
+  if (Right.is(tok::ellipsis) && Left.isNot(TT_StructuredBindingLSquare)) {
     return Left.Tok.isLiteral() || (Left.is(tok::identifier) && BeforeLeft &&
                                     BeforeLeft->is(tok::kw_case));
   }
