@@ -366,7 +366,7 @@ public:
     return __tmp;
   }
 
-  __deque_iterator& operator+=(difference_type __n) {
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_iterator& operator+=(difference_type __n) {
     if (__n != 0) {
       __n += __ptr_ - *__m_iter_;
       if (__n > 0) {
@@ -382,21 +382,23 @@ public:
     return *this;
   }
 
-  __deque_iterator& operator-=(difference_type __n) { return *this += -__n; }
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_iterator& operator-=(difference_type __n) { return *this += -__n; }
 
-  __deque_iterator operator+(difference_type __n) const {
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_iterator operator+(difference_type __n) const {
     __deque_iterator __t(*this);
     __t += __n;
     return __t;
   }
 
-  __deque_iterator operator-(difference_type __n) const {
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_iterator operator-(difference_type __n) const {
     __deque_iterator __t(*this);
     __t -= __n;
     return __t;
   }
 
-  friend __deque_iterator operator+(difference_type __n, const __deque_iterator& __it) { return __it + __n; }
+  friend _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_iterator operator+(difference_type __n, const __deque_iterator& __it) {
+    return __it + __n;
+  }
 
   friend _LIBCPP_CONSTEXPR_SINCE_CXX26 difference_type
   operator-(const __deque_iterator& __x, const __deque_iterator& __y) {
@@ -406,7 +408,7 @@ public:
     return 0;
   }
 
-  reference operator[](difference_type __n) const { return *(*this + __n); }
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 reference operator[](difference_type __n) const { return *(*this + __n); }
 
   friend _LIBCPP_CONSTEXPR_SINCE_CXX26 bool operator==(const __deque_iterator& __x, const __deque_iterator& __y) {
     return __x.__ptr_ == __y.__ptr_;

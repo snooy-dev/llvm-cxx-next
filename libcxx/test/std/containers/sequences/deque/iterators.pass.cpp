@@ -23,6 +23,33 @@
 #include "test_macros.h"
 #include "min_allocator.h"
 
+template <class Iter>
+TEST_CONSTEXPR_CXX26 void test_offsets(Iter first, Iter last, int initial, int step) {
+  typedef typename std::iterator_traits<Iter>::difference_type Diff;
+  const Diff n = last - first;
+  Iter it      = first;
+  it += n;
+  assert(it == last);
+  it += -n;
+  assert(it == first);
+  it -= -n;
+  assert(it == last);
+  it -= n;
+  assert(it == first);
+  assert(first + n == last);
+  assert(n + first == last);
+  assert(last - n == first);
+
+  for (Diff i = 0; i < n; ++i) {
+    const Diff expected = initial + step * i;
+    assert((first + i)->value == expected);
+    assert((i + first)->value == expected);
+    assert((last - (n - i))->value == expected);
+    assert(first[i].value == expected);
+    assert(last[i - n].value == expected);
+  }
+}
+
 TEST_CONSTEXPR_CXX26 bool test() {
   {
     typedef std::deque<int> C;
@@ -53,6 +80,10 @@ TEST_CONSTEXPR_CXX26 bool test() {
     assert(d.rbegin() == d.rend());
     assert(c.rbegin() == c.rend());
     assert(c.crbegin() == c.crend());
+    test_offsets(d.begin(), d.end(), 0, 1);
+    test_offsets(c.begin(), c.end(), 0, 1);
+    test_offsets(d.rbegin(), d.rend(), 0, -1);
+    test_offsets(c.rbegin(), c.rend(), 0, -1);
 
     for (int i = -1; i < 40; ++i)
       d.push_back(Element{i, {}});
@@ -62,6 +93,14 @@ TEST_CONSTEXPR_CXX26 bool test() {
     assert(first == c.begin());
     assert(first < c.end());
     assert(c.cend() - d.begin() == 40);
+    test_offsets(d.begin(), d.end(), 0, 1);
+    test_offsets(c.begin(), c.end(), 0, 1);
+    test_offsets(d.rbegin(), d.rend(), 39, -1);
+    test_offsets(c.rbegin(), c.rend(), 39, -1);
+    d.begin()[17].value = 42;
+    assert(c.rbegin()[22].value == 42);
+    d.rbegin()[22].value = 17;
+    assert(c.begin()[17].value == 17);
 
     int count = 0;
     for (const auto& element : c) {
