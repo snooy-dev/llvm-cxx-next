@@ -62,13 +62,16 @@ when `-fexperimental-library` is passed:
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
-  It supports default construction, iteration, element access, capacity queries,
-  both `resize` overloads, `reserve`, `shrink_to_fit`, checked, fallible and
-  unchecked insertion at the back, `pop_back` and `clear`. The fallible
-  operations return `std::optional<T&>`.
+  It supports default and initializer-list construction, iteration, element
+  access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
+  checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
+  The fallible operations return `std::optional<T&>`.
+  Construction from `std::initializer_list<T>` copies the elements in order
+  and throws `std::bad_alloc` if the list exceeds capacity. For example,
+  `std::inplace_vector<int, 4>{3, 7}` contains two elements, `3` and `7`.
   For nonzero capacity, the experimental implementation requires a
-  cv-unqualified element type. Only trivial copy and move operations are
-  supported. A nontrivial move is rejected even when copying is trivial.
+  cv-unqualified element type. The vector itself supports only trivial copy
+  and move operations. A nontrivial move is rejected even when copying is trivial.
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
