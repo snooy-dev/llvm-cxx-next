@@ -247,6 +247,7 @@ public:
   bool VisitUnresolvedUsingValueDecl(UnresolvedUsingValueDecl *D);
   bool VisitUnresolvedUsingTypenameDecl(UnresolvedUsingTypenameDecl *D);
   bool VisitStaticAssertDecl(StaticAssertDecl *D);
+  bool VisitCXXExpansionStmtDecl(CXXExpansionStmtDecl *D);
   bool VisitFriendDecl(FriendDecl *D);
   bool VisitFriendTemplateDecl(FriendTemplateDecl *D);
   bool VisitDecompositionDecl(DecompositionDecl *D);
