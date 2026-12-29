@@ -796,11 +796,13 @@ namespace ranges {
       merge(R1&& r1, R2&& r2, O result,
             Comp comp = {}, Proj1 proj1 = {}, Proj2 proj2 = {});                                    // since C++20
 
-  template<permutable I, sentinel_for<I> S, class T, class Proj = identity>
+  template<permutable I, sentinel_for<I> S, class Proj = identity,
+           class T = projected_value_t<I, Proj>>                                                   // since C++26
     requires indirect_binary_predicate<ranges::equal_to, projected<I, Proj>, const T*>
     constexpr subrange<I> ranges::remove(I first, S last, const T& value, Proj proj = {});          // since C++20
 
-  template<forward_range R, class T, class Proj = identity>
+  template<forward_range R, class Proj = identity,
+           class T = projected_value_t<iterator_t<R>, Proj>>                                       // since C++26
     requires permutable<iterator_t<R>> &&
              indirect_binary_predicate<ranges::equal_to, projected<iterator_t<R>, Proj>, const T*>
     constexpr borrowed_subrange_t<R>
@@ -1140,13 +1142,15 @@ namespace ranges {
   template<class I, class O>
       using remove_copy_result = in_out_result<I, O>;                                              // since C++20
 
-  template<input_iterator I, sentinel_for<I> S, weakly_incrementable O, class T,
-           class Proj = identity>
+  template<input_iterator I, sentinel_for<I> S, weakly_incrementable O, class Proj = identity,
+           class T = projected_value_t<I, Proj>>                                                   // since C++26
+    requires indirectly_copyable<I, O> &&
              indirect_binary_predicate<ranges::equal_to, projected<I, Proj>, const T*>
     constexpr remove_copy_result<I, O>
       remove_copy(I first, S last, O result, const T& value, Proj proj = {});                      // since C++20
 
-  template<input_range R, weakly_incrementable O, class T, class Proj = identity>
+  template<input_range R, weakly_incrementable O, class Proj = identity,
+           class T = projected_value_t<iterator_t<R>, Proj>>                                       // since C++26
     requires indirectly_copyable<iterator_t<R>, O> &&
              indirect_binary_predicate<ranges::equal_to,
                                        projected<iterator_t<R>, Proj>, const T*>
@@ -1480,7 +1484,7 @@ template <class OutputIterator, class Size, class Generator>
     constexpr OutputIterator      // constexpr since C++20
     generate_n(OutputIterator first, Size n, Generator gen);
 
-template <class ForwardIterator, class T>
+template <class ForwardIterator, class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
     constexpr ForwardIterator     // constexpr since C++20
     remove(ForwardIterator first, ForwardIterator last, const T& value);
 
@@ -1488,7 +1492,8 @@ template <class ForwardIterator, class Predicate>
     constexpr ForwardIterator     // constexpr since C++20
     remove_if(ForwardIterator first, ForwardIterator last, Predicate pred);
 
-template <class InputIterator, class OutputIterator, class T>
+template <class InputIterator, class OutputIterator,
+          class T = iterator_traits<InputIterator>::value_type> // default since C++26
     constexpr OutputIterator     // constexpr since C++20
     remove_copy(InputIterator first, InputIterator last, OutputIterator result, const T& value);
 
