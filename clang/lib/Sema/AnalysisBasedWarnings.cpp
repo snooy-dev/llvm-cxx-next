@@ -49,9 +49,11 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
@@ -61,6 +63,7 @@
 #include <deque>
 #include <iterator>
 #include <optional>
+#include <tuple>
 
 using namespace clang;
 
@@ -72,6 +75,9 @@ namespace {
   class UnreachableCodeHandler : public reachable_code::Callback {
     Sema &S;
     SourceRange PreviousSilenceableCondVal;
+    using Report = std::tuple<reachable_code::UnreachableKind, SourceLocation,
+                              SourceRange>;
+    llvm::DenseSet<Report> Reported;
 
   public:
     UnreachableCodeHandler(Sema &s) : S(s) {}
@@ -94,6 +100,11 @@ namespace {
           PreviousSilenceableCondVal == SilenceableCondVal)
         return;
       PreviousSilenceableCondVal = SilenceableCondVal;
+
+      // Expansion instantiations can repeat the same unreachable statement.
+      if (S.getLangOpts().CPlusPlus26 &&
+          !Reported.insert({UK, L, SilenceableCondVal}).second)
+        return;
 
       unsigned diag = diag::warn_unreachable;
       switch (UK) {
@@ -1718,6 +1729,11 @@ class UninitValsDiagReporter : public UninitVariablesHandler {
   typedef llvm::MapVector<const VarDecl *, MappedType> UsesMap;
   UsesMap uses;
 
+  using Branches = SmallVector<std::pair<SourceLocation, unsigned>, 2>;
+  using Report = std::tuple<SourceLocation, SourceLocation, UninitUse::Kind,
+                            bool, bool, Branches>;
+  llvm::SmallSet<Report, 2> Reported;
+
 public:
   UninitValsDiagReporter(Sema &S) : S(S) {}
   ~UninitValsDiagReporter() override { flushDiagnostics(); }
@@ -1754,6 +1770,33 @@ public:
   }
 
 private:
+  bool diagnoseUse(const VarDecl *VD, const UninitUse &Use,
+                   bool AlwaysReportSelfInit = false) {
+    auto Emit = [&] {
+      if (Use.isConstRefUse())
+        return DiagnoseUninitializedConstRefUse(S, VD, Use);
+      if (Use.isConstPtrUse())
+        return DiagnoseUninitializedConstPtrUse(S, VD, Use);
+      return DiagnoseUninitializedUse(S, VD, Use, AlwaysReportSelfInit);
+    };
+    if (!S.getLangOpts().CPlusPlus26)
+      return Emit();
+
+    // Each expansion instantiates a separate VarDecl. Keep distinct uses
+    // and paths to the same use, even when the declaration location matches.
+    Branches Path;
+    for (auto I = Use.branch_begin(), E = Use.branch_end(); I != E; ++I)
+      Path.emplace_back(I->Terminator->getBeginLoc(), I->Output);
+    Report Key(VD->getLocation(), Use.getUser()->getBeginLoc(), Use.getKind(),
+               Use.isConstRefUse(), Use.isConstPtrUse(), std::move(Path));
+    if (Reported.contains(Key))
+      return true;
+    if (!Emit())
+      return false;
+    Reported.insert(std::move(Key));
+    return true;
+  }
+
   static bool hasAlwaysUninitializedUse(const UsesVec* vec) {
     return llvm::any_of(*vec, [](const UninitUse &U) {
       return U.getKind() == UninitUse::Always ||
@@ -1771,10 +1814,8 @@ private:
     // variable, but the root cause is an idiomatic self-init.  We want
     // to report the diagnostic at the self-init since that is the root cause.
     if (hasSelfInit && hasAlwaysUninitializedUse(vec)) {
-      if (DiagnoseUninitializedUse(S, vd,
-                                   UninitUse(vd->getInit()->IgnoreParenCasts(),
-                                             /*isAlwaysUninit=*/true),
-                                   /*alwaysReportSelfInit=*/true))
+      UninitUse Self(vd->getInit()->IgnoreParenCasts(), /*AlwaysUninit=*/true);
+      if (diagnoseUse(vd, Self, /*AlwaysReportSelfInit=*/true))
         return;
     }
 
@@ -1793,18 +1834,12 @@ private:
     });
 
     for (const auto &U : *vec) {
-      if (U.isConstRefUse()) {
-        if (DiagnoseUninitializedConstRefUse(S, vd, U))
+      // After self-init, ordinary uses may be uninitialized.
+      if (hasSelfInit && !U.isConstRefOrPtrUse()) {
+        if (diagnoseUse(vd, UninitUse(U.getUser(), false)))
           return;
-      } else if (U.isConstPtrUse()) {
-        if (DiagnoseUninitializedConstPtrUse(S, vd, U))
-          return;
-      } else {
-        // If we have self-init, downgrade all uses to 'may be uninitialized'.
-        UninitUse Use = hasSelfInit ? UninitUse(U.getUser(), false) : U;
-        if (DiagnoseUninitializedUse(S, vd, Use))
-          return;
-      }
+      } else if (diagnoseUse(vd, U))
+        return;
     }
   }
 };
