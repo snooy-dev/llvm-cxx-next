@@ -89,6 +89,13 @@ when `-fexperimental-library` is passed:
   This implementation destroys any elements appended before an exception
   and restores the original size. Both operations can consume part of an
   unsized range. Moves from the source are not undone.
+  `assign_range(rg)` replaces the elements from a non-overlapping input range.
+  The range must satisfy the same conversion and constant size requirements
+  as the `std::from_range` constructor. Each element must be constructible
+  from the dereferenced iterator, and `std::assignable_from<T&, std::ranges::range_reference_t<R>>`
+  must hold. Assignment invalidates references, pointers and iterators to the
+  old elements. Runtime overflow throws `std::bad_alloc`. An exception can
+  leave the vector partially updated and the input partially consumed.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
@@ -100,7 +107,7 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Other constructors, range assignment, positional insertion and erasure,
+  Other constructors and assignment overloads, positional insertion and erasure,
   comparisons and swap are pending. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
