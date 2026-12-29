@@ -9,12 +9,13 @@
 
 // <forward_list>
 
-// template <class T, class Allocator, class U>
+// template <class T, class Allocator, class U = T> // default since C++26
 //   typename forward_list<T, Allocator>::size_type
 //   erase(forward_list<T, Allocator>& c, const U& value); // constexpr since C++26
 
 #include <forward_list>
 #include <optional>
+#include <utility>
 
 #include "test_macros.h"
 #include "test_allocator.h"
@@ -87,6 +88,13 @@ TEST_CONSTEXPR_CXX26 bool test() {
     std::forward_list<Int> l;
     std::erase(l, Int{});
   }
+
+#if TEST_STD_VER >= 26
+  using Pair                = std::pair<int, int>;
+  std::forward_list<Pair> c = {{1, 2}, {3, 4}, {1, 2}};
+  assert(std::erase(c, {1, 2}) == 2);
+  assert((c == std::forward_list<Pair>{{3, 4}}));
+#endif
 
   return true;
 }

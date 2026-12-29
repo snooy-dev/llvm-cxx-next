@@ -9,12 +9,13 @@
 
 // <vector>
 
-// template <class T, class Allocator, class U>
+// template <class T, class Allocator, class U = T> // default since C++26
 //   typename vector<T, Allocator>::size_type
 //   erase(vector<T, Allocator>& c, const U& value);
 
 #include <vector>
 #include <optional>
+#include <utility>
 
 #include "test_macros.h"
 #include "test_allocator.h"
@@ -70,6 +71,13 @@ TEST_CONSTEXPR_CXX20 bool tests() {
 
   test<std::vector<long>>();
   test<std::vector<double>>();
+
+#if TEST_STD_VER >= 26
+  using Pair          = std::pair<int, int>;
+  std::vector<Pair> c = {{1, 2}, {3, 4}, {1, 2}};
+  assert(std::erase(c, {1, 2}) == 2);
+  assert((c == std::vector<Pair>{{3, 4}}));
+#endif
 
   return true;
 }

@@ -10,7 +10,7 @@
 
 // <string>
 
-// template <class charT, class traits, class Allocator, class U>
+// template <class charT, class traits, class Allocator, class U = charT> // default since C++26
 //   constexpr typename basic_string<charT, traits, Allocator>::size_type
 //   erase(basic_string<charT, traits, Allocator>& c, const U& value);
 
@@ -68,6 +68,12 @@ constexpr bool test() {
   test<std::string>();
   test<std::basic_string<char, std::char_traits<char>, min_allocator<char>>>();
   test<std::basic_string<char, std::char_traits<char>, test_allocator<char>>>();
+
+#if TEST_STD_VER >= 26
+  std::string s = "aba";
+  assert(std::erase(s, {'a'}) == 2);
+  assert(s == "b");
+#endif
 
   return true;
 }
