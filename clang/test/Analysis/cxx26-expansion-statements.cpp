@@ -51,6 +51,28 @@ void destructure() {
   clang_analyzer_eval(n == 12); // expected-warning {{TRUE}}
 }
 
+void emptyDestructuring() {
+  struct Empty {};
+  int n = 0;
+  template for (auto i : (++n, Empty{})) {
+    n = 99;
+  }
+  clang_analyzer_eval(n == 1); // expected-warning {{TRUE}}
+}
+
+struct Base {
+  Base(int x) : value(x) {}
+  int value;
+};
+struct Derived : Base {};
+
+void aggregateInitialization() {
+  template for (auto i : {1}) {
+    Derived object{{i}};
+    clang_analyzer_eval(object.value == 1); // expected-warning {{TRUE}}
+  }
+}
+
 void jumps() {
   int n = 0;
   template for (auto i : {1, 2, 3, 4, 5}) {

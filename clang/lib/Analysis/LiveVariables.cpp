@@ -515,7 +515,11 @@ LiveVariablesImpl::runOnBlock(const CFGBlock *block,
 
     const Stmt *S = elem.castAs<CFGStmt>().getStmt();
     TF.Visit(const_cast<Stmt*>(S));
-    stmtsToLiveness[S] = val;
+    // Expansion instantiations can share non-dependent subexpressions.
+    // A query by Stmt alone must account for every occurrence in the CFG.
+    auto [I, Inserted] = stmtsToLiveness.try_emplace(S, val);
+    if (!Inserted)
+      I->second = merge(I->second, val);
   }
   return val;
 }

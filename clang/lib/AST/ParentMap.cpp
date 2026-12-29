@@ -12,7 +12,9 @@
 
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/StmtCXX.h"
 #include "clang/AST/StmtObjC.h"
 #include "llvm/ADT/DenseMap.h"
 
@@ -103,6 +105,18 @@ static void BuildParentMap(MapTy& M, Stmt* S,
       BuildParentMap(M, SubStmt, OVMode);
     }
     break;
+  case Stmt::DeclStmtClass:
+    // DeclStmt::children() does not include expansion instantiations.
+    if (auto *DS = cast<DeclStmt>(S); DS->isSingleDecl()) {
+      auto *D = dyn_cast<CXXExpansionStmtDecl>(DS->getSingleDecl());
+      if (D && D->getInstantiations()) {
+        Stmt *Inst = D->getInstantiations();
+        M[Inst] = S;
+        BuildParentMap(M, Inst, OVMode);
+        break;
+      }
+    }
+    [[fallthrough]];
   default:
     for (Stmt *SubStmt : S->children()) {
       if (SubStmt) {
