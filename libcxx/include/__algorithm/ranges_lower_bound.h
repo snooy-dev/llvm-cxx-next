@@ -37,20 +37,35 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 namespace ranges {
 
 struct __lower_bound {
+#  if _LIBCPP_STD_VER >= 26
+  template <forward_iterator _Iter,
+            sentinel_for<_Iter> _Sent,
+            class _Proj                                                             = identity,
+            class _Type                                                             = projected_value_t<_Iter, _Proj>,
+            indirect_strict_weak_order<const _Type*, projected<_Iter, _Proj>> _Comp = ranges::less>
+#  else
   template <forward_iterator _Iter,
             sentinel_for<_Iter> _Sent,
             class _Type,
             class _Proj                                                             = identity,
             indirect_strict_weak_order<const _Type*, projected<_Iter, _Proj>> _Comp = ranges::less>
+#  endif
   [[nodiscard]] constexpr _Iter
   operator()(_Iter __first, _Sent __last, const _Type& __value, _Comp __comp = {}, _Proj __proj = {}) const {
     return std::__lower_bound<_RangeAlgPolicy>(__first, __last, __value, __comp, __proj);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <forward_range _Range,
+            class _Proj = identity,
+            class _Type = projected_value_t<iterator_t<_Range>, _Proj>,
+            indirect_strict_weak_order<const _Type*, projected<iterator_t<_Range>, _Proj>> _Comp = ranges::less>
+#  else
   template <forward_range _Range,
             class _Type,
             class _Proj                                                                          = identity,
             indirect_strict_weak_order<const _Type*, projected<iterator_t<_Range>, _Proj>> _Comp = ranges::less>
+#  endif
   [[nodiscard]] constexpr borrowed_iterator_t<_Range>
   operator()(_Range&& __r, const _Type& __value, _Comp __comp = {}, _Proj __proj = {}) const {
     return std::__lower_bound<_RangeAlgPolicy>(ranges::begin(__r), ranges::end(__r), __value, __comp, __proj);

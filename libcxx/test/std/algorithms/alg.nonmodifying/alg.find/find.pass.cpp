@@ -20,8 +20,7 @@
 
 // <algorithm>
 
-// template<InputIterator Iter, class T>
-//   requires HasEqualTo<Iter::value_type, T>
+// template<class Iter, class T = iterator_traits<Iter>::value_type> // default since C++26
 //   constexpr Iter   // constexpr after C++17
 //   find(Iter first, Iter last, const T& value);
 
@@ -213,7 +212,28 @@ struct TestIntegerPromotions {
   }
 };
 
+#if TEST_STD_VER >= 20
+template <class It>
+concept CanFindBraced = requires(It it) { std::find(it, it, {1}); };
+static_assert(CanFindBraced<int*> == (TEST_STD_VER >= 26));
+static_assert(!CanFindBraced<int**>);
+#endif
+
 TEST_CONSTEXPR_CXX20 bool test() {
+#if TEST_STD_VER >= 26
+  {
+    struct Point {
+      int x, y;
+      bool operator==(const Point&) const = default;
+    };
+    Point a[] = {{}, {1, 2}, {1, 2}};
+    assert(std::find(a, a + 3, {1, 2}) == a + 1);
+    assert(std::find(a, a + 3, {}) == a);
+    assert(std::find(a, a + 3, {2, 1}) == a + 3);
+    int values[] = {1};
+    assert(std::find(values, values + 1, 1.5) == values + 1);
+  }
+#endif
   types::for_each(types::integer_types(), TestTypes<char>());
   types::for_each(types::integer_types(), TestTypes<int>());
   types::for_each(types::integer_types(), TestTypes<long long>());

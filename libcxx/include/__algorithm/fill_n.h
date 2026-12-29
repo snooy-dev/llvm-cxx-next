@@ -61,7 +61,11 @@ _LIBCPP_CONSTEXPR_SINCE_CXX20 _OutIter __fill_n(_OutIter __first, _Size __n, con
       std::move(__first), __n, __value);
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _OutputIterator, class _Size, class _Tp = __iterator_value_type<_OutputIterator>>
+#else
 template <class _OutputIterator, class _Size, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _OutputIterator fill_n(_OutputIterator __first, _Size __n, const _Tp& __value) {
   return std::__fill_n(__first, std::__convert_to_integral(__n), __value);
 }

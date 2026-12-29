@@ -34,13 +34,24 @@ _LIBCPP_BEGIN_NAMESPACE_STD
 
 namespace ranges {
 struct __contains {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _Iter,
+            sentinel_for<_Iter> _Sent,
+            class _Proj = identity,
+            class _Type = projected_value_t<_Iter, _Proj>>
+#  else
   template <input_iterator _Iter, sentinel_for<_Iter> _Sent, class _Type, class _Proj = identity>
+#  endif
     requires indirect_binary_predicate<ranges::equal_to, projected<_Iter, _Proj>, const _Type*>
   [[nodiscard]] constexpr bool static operator()(_Iter __first, _Sent __last, const _Type& __value, _Proj __proj = {}) {
     return ranges::find(std::move(__first), __last, __value, std::ref(__proj)) != __last;
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Range, class _Proj = identity, class _Type = projected_value_t<iterator_t<_Range>, _Proj>>
+#  else
   template <input_range _Range, class _Type, class _Proj = identity>
+#  endif
     requires indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_Range>, _Proj>, const _Type*>
   [[nodiscard]] constexpr bool static operator()(_Range&& __range, const _Type& __value, _Proj __proj = {}) {
     return ranges::find(ranges::begin(__range), ranges::end(__range), __value, std::ref(__proj)) !=

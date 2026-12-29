@@ -13,6 +13,7 @@
 #include <__functional/identity.h>
 #include <__functional/invoke.h>
 #include <__iterator/concepts.h>
+#include <__iterator/iterator_traits.h>
 #include <__iterator/projected.h>
 #include <__ranges/access.h>
 #include <__ranges/concepts.h>
@@ -42,21 +43,36 @@ constexpr _Iter __replace_if_impl(_Iter __first, _Sent __last, _Pred& __pred, co
 }
 
 struct __replace_if {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _Iter,
+            sentinel_for<_Iter> _Sent,
+            class _Proj = identity,
+            class _Type = iter_value_t<_Iter>,
+            indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+#  else
   template <input_iterator _Iter,
             sentinel_for<_Iter> _Sent,
             class _Type,
             class _Proj = identity,
             indirect_unary_predicate<projected<_Iter, _Proj>> _Pred>
+#  endif
     requires indirectly_writable<_Iter, const _Type&>
   constexpr _Iter
   operator()(_Iter __first, _Sent __last, _Pred __pred, const _Type& __new_value, _Proj __proj = {}) const {
     return ranges::__replace_if_impl(std::move(__first), std::move(__last), __pred, __new_value, __proj);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Range,
+            class _Proj = identity,
+            class _Type = range_value_t<_Range>,
+            indirect_unary_predicate<projected<iterator_t<_Range>, _Proj>> _Pred>
+#  else
   template <input_range _Range,
             class _Type,
             class _Proj = identity,
             indirect_unary_predicate<projected<iterator_t<_Range>, _Proj>> _Pred>
+#  endif
     requires indirectly_writable<iterator_t<_Range>, const _Type&>
   constexpr borrowed_iterator_t<_Range>
   operator()(_Range&& __range, _Pred __pred, const _Type& __new_value, _Proj __proj = {}) const {
