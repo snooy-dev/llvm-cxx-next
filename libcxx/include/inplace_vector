@@ -126,6 +126,7 @@ public:
   = default;
   constexpr inplace_vector() noexcept {}
   constexpr explicit inplace_vector(size_type __n) : inplace_vector() { resize(__n); }
+  constexpr inplace_vector(size_type __n, const _Tp& __value) : inplace_vector() { resize(__n, __value); }
 
   constexpr inplace_vector(const inplace_vector&)
     requires(_Cap == 0 || is_trivially_copy_constructible_v<_Tp>)
