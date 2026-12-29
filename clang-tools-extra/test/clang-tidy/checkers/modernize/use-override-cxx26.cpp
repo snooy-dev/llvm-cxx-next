@@ -12,6 +12,9 @@
 #define ID(X) X
 #define COMBINED noexcept = delete("combined")
 #define ATTR_AND_DELETE ATTR = delete("combined attribute")
+#define SELECT(ATTR, FALLBACK) ATTR
+#define FORWARD(ATTR, ...) ID(ATTR)
+#define PASS(ATTR) ATTR
 
 struct Base {
   virtual void f() = delete("");
@@ -20,6 +23,7 @@ struct Base {
   virtual void i() = delete;
   virtual void j() = delete;
   virtual void k() = delete;
+  virtual void l() = delete;
 };
 
 struct Derived : Base {
@@ -46,6 +50,10 @@ struct Derived : Base {
   void k()TYPE_ATTR(clang::nonblocking(true))UNUSED = delete("nested");
   // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
   // CHECK-FIXES: void k()TYPE_ATTR(clang::nonblocking(true)) override UNUSED = delete("nested");
+
+  void l() PASS(ATTR) = delete("forwarded attribute");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void l() PASS(ATTR) override = delete("forwarded attribute");
 };
 
 #undef TYPE_ATTR
@@ -59,5 +67,15 @@ struct Uneditable : Base {
   virtual void g() ATTR_AND_DELETE;
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: virtual void g() ATTR_AND_DELETE;
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void h() SELECT(= delete("reason"), = delete);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void h() SELECT(= delete("reason"), = delete);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void i() FORWARD(DELETED("nested"), 0);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void i() FORWARD(DELETED("nested"), 0);
   // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
