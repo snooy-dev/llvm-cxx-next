@@ -3860,6 +3860,13 @@ CFGBuilder::VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr *MTE,
       ConstructionContextLayer::create(cfg->getBumpVectorContext(), MTE),
       MTE->getSubExpr());
 
+  if (auto *E = dyn_cast<ExprWithCleanups>(MTE->getSubExpr())) {
+    VisitNoRecurse(MTE, asc);
+    bool ExternallyDestructed = MTE->getStorageDuration() != SD_FullExpression;
+    return VisitExprWithCleanups(E, AddStmtChoice::NotAlwaysAdd,
+                                 ExternallyDestructed);
+  }
+
   return VisitStmt(MTE, asc);
 }
 
@@ -5216,6 +5223,11 @@ tryAgain:
       ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
+      // A destructuring expansion can materialize an initializer that already
+      // has its own cleanup wrapper. VisitMaterializeTemporaryExpr processes
+      // those cleanups once, with the materialized object's storage duration.
+      if (isa<ExprWithCleanups>(MTE->getSubExpr()))
+        return Block;
       SmallVector<const Expr *, 2> CommaLHSs;
       SmallVector<SubobjectAdjustment, 2> Adjustments;
       // Find the expression whose lifetime needs to be extended.

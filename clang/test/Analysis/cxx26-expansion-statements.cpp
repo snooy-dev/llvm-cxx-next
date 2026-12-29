@@ -112,3 +112,28 @@ void cleanups() {
   }
   clang_analyzer_eval(n == 3); // expected-warning {{TRUE}}
 }
+
+int destructions;
+struct Empty {
+  ~Empty() { ++destructions; }
+};
+
+void emptyTemporary() {
+  destructions = 0;
+  template for (auto i : Empty{}) {}
+  clang_analyzer_eval(destructions == 1); // expected-warning {{TRUE}}
+}
+
+void clang_analyzer_warnIfReached();
+
+struct Stop {
+  int value;
+  [[noreturn]] ~Stop();
+};
+
+void temporaryWithNoReturnDestructor() {
+  template for (auto i : Stop{1}) {
+    clang_analyzer_warnIfReached(); // expected-warning {{REACHABLE}}
+  }
+  clang_analyzer_warnIfReached();
+}
