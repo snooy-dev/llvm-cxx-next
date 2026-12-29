@@ -16,6 +16,10 @@
 
 #include <version>
 
+#if !_LIBCPP_HAS_EXPERIMENTAL_INPLACE_VECTOR
+#  error "-fexperimental-library should enable inplace_vector"
+#endif
+
 #if !_LIBCPP_HAS_EXPERIMENTAL_OPTIONAL_ITERATOR
 #  error "-fexperimental-library should enable optional::iterator"
 #endif

@@ -61,6 +61,14 @@ when `-fexperimental-library` is passed:
 - The parallel algorithms library (`<execution>` and the associated algorithms)
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
+- In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
+  It supports default construction, iteration, element access, capacity queries,
+  `reserve`, `shrink_to_fit`, checked, fallible and unchecked insertion at the
+  back, `pop_back` and `clear`. The fallible operations return `std::optional<T&>`.
+  Only trivial copy and move operations are supported. Other constructors,
+  range operations, positional insertion and erasure, resizing, comparisons
+  and swap are pending. Constant evaluation is limited to simple cases such
+  as appending integers. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).

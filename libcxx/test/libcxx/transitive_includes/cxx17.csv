@@ -364,6 +364,7 @@ future tuple
 future typeinfo
 future version
 initializer_list version
+inplace_vector version
 iomanip cctype
 iomanip cerrno
 iomanip climits
