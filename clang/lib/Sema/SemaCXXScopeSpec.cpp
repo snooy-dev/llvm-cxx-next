@@ -870,6 +870,7 @@ ParsedType Sema::ActOnCXXNestedNameSpecifierIndexedPack(
   TLB.pushFullCopy(PatternLoc->getTypeLoc());
   PackIndexingTypeLoc PIT = TLB.push<PackIndexingTypeLoc>(Type);
   PIT.setEllipsisLoc(DS.getEllipsisLoc());
+  PIT.setRBracketLoc(DS.getEndLoc());
   TypeSourceInfo *TSI = TLB.getTypeSourceInfo(Context, Type);
   if (ColonColonLoc.isValid())
     SS.Make(Context, TSI->getTypeLoc(), ColonColonLoc);

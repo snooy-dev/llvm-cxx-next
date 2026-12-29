@@ -567,6 +567,7 @@ void ASTRecordWriter::AddConceptReference(const ConceptReference *CR) {
 
 void TypeLocWriter::VisitPackIndexingTypeLoc(PackIndexingTypeLoc TL) {
   addSourceLocation(TL.getEllipsisLoc());
+  addSourceLocation(TL.getRBracketLoc());
 }
 
 void TypeLocWriter::VisitAutoTypeLoc(AutoTypeLoc TL) {
