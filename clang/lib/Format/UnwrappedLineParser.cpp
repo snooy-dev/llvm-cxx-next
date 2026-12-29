@@ -1609,6 +1609,10 @@ void UnwrappedLineParser::parseStructuralElement(
       *IfLeftBrace = Tok;
     return;
   }
+  case tok::kw_template:
+    if (!IsCpp || !Tokens->peekNextToken(/*SkipComment=*/true)->is(tok::kw_for))
+      break;
+    [[fallthrough]];
   case tok::kw_for:
   case tok::kw_while:
     if (Style.isJavaScript() && Line->MustBeDeclaration) {
@@ -3692,12 +3696,13 @@ void UnwrappedLineParser::parseLoopBody(bool KeepBraces, bool WrapRightBrace) {
     parseUnbracedBody();
   }
 
-  if (!KeepBraces)
+  if (Style.RemoveBracesLLVM)
     NestedTooDeep.pop_back();
 }
 
 void UnwrappedLineParser::parseForOrWhileLoop(bool HasParens) {
-  assert((FormatTok->isOneOf(tok::kw_for, tok::kw_while, TT_ForEachMacro) ||
+  assert((FormatTok->isOneOf(tok::kw_for, tok::kw_while, tok::kw_template,
+                             TT_ForEachMacro) ||
           (Style.isVerilog() &&
            FormatTok->isOneOf(Keywords.kw_always, Keywords.kw_always_comb,
                               Keywords.kw_always_ff, Keywords.kw_always_latch,
@@ -3708,6 +3713,9 @@ void UnwrappedLineParser::parseForOrWhileLoop(bool HasParens) {
   const bool KeepBraces = !Style.RemoveBracesLLVM ||
                           FormatTok->isNoneOf(tok::kw_for, tok::kw_while);
 
+  // [stmt.expand] requires a compound-statement even with RemoveBracesLLVM.
+  if (FormatTok->is(tok::kw_template))
+    nextToken();
   nextToken();
   // JS' for await ( ...
   if (Style.isJavaScript() && FormatTok->is(Keywords.kw_await))
