@@ -84,20 +84,16 @@ template <class _Fn, class... _Args>
 
 #if _LIBCPP_STD_VER >= 26
 
-template <auto _Fn, class _Indices, class... _BoundArgs>
-struct __nttp_bind_back_t;
-
-template <auto _Fn, size_t... _Indices, class... _BoundArgs>
-struct __nttp_bind_back_t<_Fn, index_sequence<_Indices...>, _BoundArgs...> {
-  tuple<_BoundArgs...> __bound_args_;
+template <auto _Fn, class... _BoundArgs>
+struct __nttp_bind_back_t {
+  using _Op = __bind_back_op<sizeof...(_BoundArgs)>;
+  tuple<__nttp_bind_without_bound_args_t<_Fn>, _BoundArgs...> __bound_args_;
 
   template <class _Self, class... _Args>
-  constexpr auto operator()(this _Self&& __self, _Args&&... __args) noexcept(noexcept(std::invoke(
-      _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...)))
-      -> decltype(std::invoke(
-          _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...)) {
-    return std::invoke(
-        _Fn, std::forward<_Args>(__args)..., std::get<_Indices>(std::forward<_Self>(__self).__bound_args_)...);
+  constexpr auto operator()(this _Self&& __self, _Args&&... __args) noexcept(
+      noexcept(_Op()(std::forward<_Self>(__self).__bound_args_, std::forward<_Args>(__args)...)))
+      -> decltype(_Op()(std::forward<_Self>(__self).__bound_args_, std::forward<_Args>(__args)...)) {
+    return _Op()(std::forward<_Self>(__self).__bound_args_, std::forward<_Args>(__args)...);
   }
 };
 
@@ -113,8 +109,8 @@ template <auto _Fn, class... _Args>
   if constexpr (sizeof...(_Args) == 0)
     return __nttp_bind_without_bound_args_t<_Fn>{};
   else
-    return __nttp_bind_back_t<_Fn, index_sequence_for<_Args...>, decay_t<_Args>...>{
-        .__bound_args_{std::forward<_Args>(__args)...}};
+    return __nttp_bind_back_t<_Fn, decay_t<_Args>...>{
+        .__bound_args_{__nttp_bind_without_bound_args_t<_Fn>{}, std::forward<_Args>(__args)...}};
 }
 
 #endif // _LIBCPP_STD_VER >= 26

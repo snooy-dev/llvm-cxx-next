@@ -17,6 +17,7 @@
 
 #include <cassert>
 #include <concepts>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -24,6 +25,8 @@
 #include "types.h"
 
 constexpr int sub(int a, int b) noexcept { return a - b; }
+
+constexpr int read_value(std::allocator_arg_t, int n) { return n; }
 
 struct Member {
   int value;
@@ -50,6 +53,10 @@ constexpr bool test() {
   static_assert(std::same_as<decltype(f), decltype(std::bind_back<sub>(2))>);
   static_assert(!std::invocable<decltype(f), int, int>);
   static_assert(!std::invocable<decltype(f), void*>);
+
+  constexpr int k = 17;
+  assert(std::bind_back<read_value>(std::allocator_arg_t{}, k)() == 17);
+  assert(std::bind_back<read_value>(std::allocator_arg, k)() == 17);
 
   auto make = std::bind_back<MakeTuple{}>(3, 4);
   assert(make(1, 2) == std::make_tuple(1, 2, 3, 4));

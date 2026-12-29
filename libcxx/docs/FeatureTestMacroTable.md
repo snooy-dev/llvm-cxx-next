@@ -229,6 +229,7 @@ This file documents the feature test macros currently supported by libc++.
 | `__cpp_lib_atomic_min_max`                             | `202403L`       |
 | `__cpp_lib_atomic_reductions`                          | *unimplemented* |
 | `__cpp_lib_atomic_ref`                                 | `202603L`       |
+| `__cpp_lib_bind_back`                                  | `202306L`       |
 | `__cpp_lib_bind_front`                                 | `202306L`       |
 | `__cpp_lib_bitset`                                     | `202306L`       |
 | `__cpp_lib_constant_wrapper`                           | `202606L`       |
