@@ -42,7 +42,13 @@ namespace std {
 #    include <__new/placement_new_delete.h>
 #    include <__optional/nullopt_t.h>
 #    include <__optional/optional_ref.h>
+#    include <__ranges/access.h>
+#    include <__ranges/concepts.h>
+#    include <__ranges/container_compatible_range.h>
+#    include <__ranges/from_range.h>
+#    include <__ranges/size.h>
 #    include <__type_traits/conditional.h>
+#    include <__type_traits/integral_constant.h>
 #    include <__type_traits/is_destructible.h>
 #    include <__type_traits/is_same.h>
 #    include <__type_traits/is_scalar.h>
@@ -137,6 +143,25 @@ public:
       if (std::__to_unsigned_like(__last - __first) > capacity())
         std::__throw_bad_alloc();
     }
+    for (; __first != __last; ++__first) {
+      if (size() == capacity())
+        std::__throw_bad_alloc();
+      unchecked_emplace_back(*__first);
+    }
+  }
+
+  template <_ContainerCompatibleRange<_Tp> _Range>
+  constexpr inplace_vector(from_range_t, _Range&& __rg) : inplace_vector() {
+    // LWG 4396: a constant range size exceeding the capacity is ill-formed.
+    if constexpr (requires { typename bool_constant<ranges::size(__rg) <= _Cap>; }) {
+      static_assert(ranges::size(__rg) <= _Cap, "inplace_vector: range size exceeds capacity");
+    } else if constexpr (ranges::sized_range<_Range>) {
+      if (std::__to_unsigned_like(ranges::size(__rg)) > capacity())
+        std::__throw_bad_alloc();
+    }
+
+    auto __first = ranges::begin(__rg);
+    auto __last  = ranges::end(__rg);
     for (; __first != __last; ++__first) {
       if (size() == capacity())
         std::__throw_bad_alloc();
