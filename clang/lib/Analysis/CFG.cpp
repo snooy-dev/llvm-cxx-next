@@ -18,6 +18,7 @@
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclGroup.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/OperationKinds.h"
@@ -599,6 +600,7 @@ private:
   CFGBlock *VisitCXXConstructExpr(CXXConstructExpr *C, AddStmtChoice asc);
   CFGBlock *VisitCXXNewExpr(CXXNewExpr *DE, AddStmtChoice asc);
   CFGBlock *VisitCXXDeleteExpr(CXXDeleteExpr *DE, AddStmtChoice asc);
+  CFGBlock *VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S);
   CFGBlock *VisitCXXForRangeStmt(CXXForRangeStmt *S);
   CFGBlock *VisitCXXFunctionalCastExpr(CXXFunctionalCastExpr *E,
                                        AddStmtChoice asc);
@@ -3102,6 +3104,12 @@ CFGBlock *CFGBuilder::VisitDeclStmt(DeclStmt *DS) {
 CFGBlock *CFGBuilder::VisitDeclSubExpr(DeclStmt *DS) {
   assert(DS->isSingleDecl() && "Can handle single declarations only.");
 
+  if (auto *D = dyn_cast<CXXExpansionStmtDecl>(DS->getSingleDecl())) {
+    if (auto *S = D->getInstantiations())
+      return VisitCXXExpansionStmt(S);
+    return Block;
+  }
+
   if (const auto *TND = dyn_cast<TypedefNameDecl>(DS->getSingleDecl())) {
     // If we encounter a VLA, process its size expressions.
     const Type *T = TND->getUnderlyingType().getTypePtr();
@@ -3851,6 +3859,13 @@ CFGBuilder::VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr *MTE,
   findConstructionContexts(
       ConstructionContextLayer::create(cfg->getBumpVectorContext(), MTE),
       MTE->getSubExpr());
+
+  if (auto *E = dyn_cast<ExprWithCleanups>(MTE->getSubExpr())) {
+    VisitNoRecurse(MTE, asc);
+    bool ExternallyDestructed = MTE->getStorageDuration() != SD_FullExpression;
+    return VisitExprWithCleanups(E, AddStmtChoice::NotAlwaysAdd,
+                                 ExternallyDestructed);
+  }
 
   return VisitStmt(MTE, asc);
 }
@@ -4835,6 +4850,42 @@ CFGBlock *CFGBuilder::VisitCXXCatchStmt(CXXCatchStmt *CS) {
   return CatchBlock;
 }
 
+CFGBlock *CFGBuilder::VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S) {
+  // [stmt.expand] The preamble encloses all instantiations and runs even
+  // when the expansion is empty.
+  SaveAndRestore save_scope_pos(ScopePos);
+  for (Stmt *Init : S->getPreambleStmts())
+    addLocalScopeForStmt(Init);
+  addAutomaticObjHandling(ScopePos, save_scope_pos.get(), S);
+
+  CFGBlock *LastBlock = Block;
+  {
+    SaveAndRestore save_break(BreakJumpTarget);
+    SaveAndRestore save_continue(ContinueJumpTarget);
+    BreakJumpTarget = JumpTarget(Block ? Block : Succ, ScopePos);
+
+    // Build backwards. A continue transfers control to the next
+    // instantiation, or to the expansion exit for the last one.
+    for (Stmt *Inst : llvm::reverse(S->getInstantiations())) {
+      if (LastBlock)
+        Succ = LastBlock;
+      ContinueJumpTarget = JumpTarget(Succ, ScopePos);
+      Block = nullptr;
+      LastBlock = addStmt(Inst);
+      if (badCFG)
+        return nullptr;
+    }
+  }
+
+  for (Stmt *Init : llvm::reverse(S->getPreambleStmts())) {
+    if (CFGBlock *B = addStmt(Init))
+      LastBlock = B;
+    if (badCFG)
+      return nullptr;
+  }
+  return LastBlock;
+}
+
 CFGBlock *CFGBuilder::VisitCXXForRangeStmt(CXXForRangeStmt *S) {
   // C++0x for-range statements are specified as [stmt.ranged]:
   //
@@ -5172,6 +5223,11 @@ tryAgain:
       ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
+      // A destructuring expansion can materialize an initializer that already
+      // has its own cleanup wrapper. VisitMaterializeTemporaryExpr processes
+      // those cleanups once, with the materialized object's storage duration.
+      if (isa<ExprWithCleanups>(MTE->getSubExpr()))
+        return Block;
       SmallVector<const Expr *, 2> CommaLHSs;
       SmallVector<SubobjectAdjustment, 2> Adjustments;
       // Find the expression whose lifetime needs to be extended.
