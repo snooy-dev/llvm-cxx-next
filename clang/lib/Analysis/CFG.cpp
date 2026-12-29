@@ -2488,6 +2488,15 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
     case Stmt::OpaqueValueExprClass:
       return Block;
 
+    case Stmt::PackIndexingExprClass: {
+      auto *PIE = cast<PackIndexingExpr>(S);
+      if (PIE->isInstantiationDependent())
+        return VisitStmt(S, asc);
+      // Only the selected expression is evaluated. The syntactic children
+      // are the unexpanded pack and the constant index.
+      return Visit(PIE->getSelectedExpr(), asc, ExternallyDestructed);
+    }
+
     case Stmt::PseudoObjectExprClass:
       return VisitPseudoObjectExpr(cast<PseudoObjectExpr>(S));
 
