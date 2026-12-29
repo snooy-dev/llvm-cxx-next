@@ -48,6 +48,7 @@ namespace std {
 #    include <__type_traits/is_trivially_assignable.h>
 #    include <__type_traits/is_trivially_constructible.h>
 #    include <__type_traits/remove_cv.h>
+#    include <__utility/exception_guard.h>
 #    include <__utility/forward.h>
 #    include <__utility/in_place.h>
 #    include <__utility/move.h>
@@ -168,6 +169,9 @@ public:
   [[nodiscard]] static constexpr size_type max_size() noexcept { return _Cap; }
   [[nodiscard]] static constexpr size_type capacity() noexcept { return _Cap; }
 
+  constexpr void resize(size_type __n) { __resize(__n); }
+  constexpr void resize(size_type __n, const _Tp& __x) { __resize(__n, __x); }
+
   static constexpr void reserve(size_type __n) {
     if (__n > capacity())
       std::__throw_bad_alloc();
@@ -268,6 +272,25 @@ public:
   constexpr void clear() noexcept {
     while (!empty())
       pop_back();
+  }
+
+private:
+  template <class... _Args>
+  constexpr void __resize(size_type __n, const _Args&... __args) {
+    reserve(__n);
+    if (__n <= size()) {
+      while (size() > __n)
+        pop_back();
+      return;
+    }
+
+    auto __guard = std::__make_exception_guard([this, __old_size = size()] {
+      while (size() > __old_size)
+        pop_back();
+    });
+    while (size() < __n)
+      unchecked_emplace_back(__args...);
+    __guard.__complete();
   }
 };
 

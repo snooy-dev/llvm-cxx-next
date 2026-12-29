@@ -63,17 +63,22 @@ when `-fexperimental-library` is passed:
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
   It supports default construction, iteration, element access, capacity queries,
-  `reserve`, `shrink_to_fit`, checked, fallible and unchecked insertion at the
-  back, `pop_back` and `clear`. The fallible operations return `std::optional<T&>`.
+  both `resize` overloads, `reserve`, `shrink_to_fit`, checked, fallible and
+  unchecked insertion at the back, `pop_back` and `clear`. The fallible
+  operations return `std::optional<T&>`.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. Only trivial copy and move operations are
   supported. A nontrivial move is rejected even when copying is trivial.
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
+  For bounded array elements such as `int[2]`, a vector with nonzero capacity
+  can be constructed empty, but `emplace_back()` and `resize(n)` fail to compile
+  even when `n` is zero. These calls require
+  [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
+  With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
   Other constructors, range operations, positional insertion and erasure,
-  resizing, comparisons and swap are pending. The feature-test macros
-  remain undefined.
+  comparisons and swap are pending. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).
