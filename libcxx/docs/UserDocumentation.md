@@ -78,7 +78,12 @@ when `-fexperimental-library` is passed:
   constructor checks the distance before reading elements. This requires
   the distance to fit in the iterator's `difference_type`. For other iterator
   categories it checks capacity as it goes, so overflow can leave part of
-  the input consumed. Construction with `std::from_range` remains pending.
+  the input consumed.
+  The `std::from_range` constructor accepts an input range whose reference
+  type is implicitly convertible to the element type. If `std::ranges::size(rg)`
+  is a constant expression, a size above capacity is a compile-time error
+  ([LWG 4396](https://cplusplus.github.io/LWG/issue4396)). Otherwise, overflow
+  throws `std::bad_alloc`. An unsized range may be partially consumed.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
