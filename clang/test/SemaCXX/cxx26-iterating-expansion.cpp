@@ -95,6 +95,74 @@ template <const R &A> constexpr int fixed_type() {
 }
 static_assert(fixed_type<r>() == 6);
 
+namespace deduced {
+struct It {
+  int i;
+  constexpr void operator++() { ++i; }
+  constexpr bool operator!=(It y) const { return i != y.i; }
+  int operator-(It) const;
+  constexpr It operator+(int n) const { return {i + n}; }
+  template <class = void> constexpr auto operator*() const { return X{}; }
+};
+struct R {
+  constexpr It begin() const { return {0}; }
+  constexpr It end() const { return {1}; }
+};
+static constexpr R r{};
+
+// Member lookup needs the deduced return type even before A is known.
+template <const R &A> constexpr int sum() {
+  int n = 0;
+  template for (auto x : A) { n += x.get<3>(); }
+  return n;
+}
+static_assert(sum<r>() == 3);
+
+template <class I> struct Sized {
+  int size;
+  constexpr I begin() const { return {0}; }
+  constexpr I end() const { return {size}; }
+};
+// Keep this return type independent of the deduction in sum<r>.
+struct EmptyIt : It {
+  constexpr EmptyIt operator+(int n) const { return {{i + n}}; }
+  template <class = void> constexpr auto operator*() const { return X{}; }
+};
+static constexpr Sized<EmptyIt> empty{0};
+template <const Sized<EmptyIt> &A> constexpr int known_empty() {
+  int n = 0;
+  template for (auto x : empty) { n += x.get<3>(); }
+  return n;
+}
+static_assert(known_empty<empty>() == 0);
+
+struct Distance : It {
+  template <class T> auto operator-(T) const { return 0; }
+  constexpr X operator*() const { return {}; }
+  constexpr Distance operator+(int n) const { return {{i + n}}; }
+};
+static constexpr Sized<Distance> one{1};
+template <const Sized<Distance> &A> constexpr int distance() {
+  int n = 0;
+  template for (auto x : A) { n += x.get<3>(); }
+  return n;
+}
+static_assert(distance<one>() == 3);
+
+struct Poison : It {
+  constexpr Poison operator+(int n) const { return {{i + n}}; }
+  template <class = void> constexpr auto operator*() const {
+    static_assert(false, "empty expansion instantiated dereference");
+    return X{};
+  }
+};
+static constexpr Sized<Poison> none{0};
+template <const Sized<Poison> &A> constexpr void unused() {
+  template for (auto x : A) { (void)x; }
+}
+static_assert((unused<none>(), true));
+} // namespace deduced
+
 template <auto &A> constexpr int dependent() {
   int n = 0;
   template for (auto x : A) { n += x.template get<5>(); }
