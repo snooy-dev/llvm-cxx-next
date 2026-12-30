@@ -11,6 +11,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/Preprocessor.h"
 
 using namespace clang::ast_matchers;
 
@@ -36,6 +37,12 @@ void UseOverrideCheck::storeOptions(ClangTidyOptions::OptionMap &Opts) {
   Options.store(Opts, "FinalSpelling", FinalSpelling);
 }
 
+void UseOverrideCheck::registerPPCallbacks(const SourceManager &SM,
+                                           Preprocessor *PP,
+                                           Preprocessor *ModuleExpanderPP) {
+  this->PP = PP;
+}
+
 void UseOverrideCheck::registerMatchers(MatchFinder *Finder) {
   const auto IgnoreDestructorMatcher =
       IgnoreDestructors ? cxxMethodDecl(unless(cxxDestructorDecl()))
@@ -53,16 +60,15 @@ void UseOverrideCheck::registerMatchers(MatchFinder *Finder) {
 
 // Re-lex the tokens to get precise locations to insert 'override' and remove
 // 'virtual'.
-static SmallVector<Token, 16>
-parseTokens(CharSourceRange Range, const MatchFinder::MatchResult &Result) {
-  const SourceManager &Sources = *Result.SourceManager;
+static SmallVector<Token, 16> parseTokens(CharSourceRange Range,
+                                          const Preprocessor &PP) {
+  const SourceManager &Sources = PP.getSourceManager();
   const std::pair<FileID, unsigned> LocInfo =
       Sources.getDecomposedLoc(Range.getBegin());
   const StringRef File = Sources.getBufferData(LocInfo.first);
   const char *TokenBegin = File.data() + LocInfo.second;
-  Lexer RawLexer(Sources.getLocForStartOfFile(LocInfo.first),
-                 Result.Context->getLangOpts(), File.begin(), TokenBegin,
-                 File.end());
+  Lexer RawLexer(Sources.getLocForStartOfFile(LocInfo.first), PP.getLangOpts(),
+                 File.begin(), TokenBegin, File.end());
   SmallVector<Token, 16> Tokens;
   Token Tok;
   int NestedParens = 0;
@@ -75,15 +81,92 @@ parseTokens(CharSourceRange Range, const MatchFinder::MatchResult &Result) {
       ++NestedParens;
     else if (Tok.is(tok::r_paren))
       --NestedParens;
-    if (Tok.is(tok::raw_identifier)) {
-      IdentifierInfo &Info = Result.Context->Idents.get(StringRef(
-          Sources.getCharacterData(Tok.getLocation()), Tok.getLength()));
-      Tok.setIdentifierInfo(&Info);
-      Tok.setKind(Info.getTokenID());
-    }
+    if (Tok.is(tok::raw_identifier))
+      PP.LookUpIdentifierInfo(Tok);
     Tokens.push_back(Tok);
   }
   return Tokens;
+}
+
+static ArrayRef<Token> consumeGroup(ArrayRef<Token> &Tokens,
+                                    tok::TokenKind Open, tok::TokenKind Close) {
+  if (Tokens.empty() || Tokens.front().isNot(Open))
+    return {};
+  ArrayRef<Token> Start = Tokens;
+  unsigned Depth = 0;
+  while (!Tokens.empty()) {
+    const Token &Tok = Tokens.consume_front();
+    if (Tok.is(Open))
+      ++Depth;
+    else if (Tok.is(Close) && --Depth == 0)
+      return Start.drop_back(Tokens.size());
+  }
+  return {};
+}
+
+// TypeLoc can end before the function type attributes in [dcl.fct].
+// They precede 'override', unlike GNU attributes and the deleted body.
+static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
+                                     SourceLocation Loc, Preprocessor &PP,
+                                     SmallVectorImpl<const MacroInfo *> &Active,
+                                     const MacroInfo *Owner = nullptr) {
+  SourceLocation End = Loc;
+  while (!Tokens.empty()) {
+    if (Tokens.front().is(tok::l_square)) {
+      ArrayRef<Token> Attr = consumeGroup(Tokens, tok::l_square, tok::r_square);
+      if (Attr.empty())
+        return {};
+      End = Attr.back().getEndLoc();
+      continue;
+    }
+    const Token &Name = Tokens.front();
+    if (Name.is(tok::equal))
+      break;
+    if (!Name.isOneOf(tok::identifier, tok::kw___attribute))
+      return {};
+
+    // [cpp.subst] and [cpp.concat] precede rescanning for macro names.
+    const IdentifierInfo *II = Name.getIdentifierInfo();
+    if (Owner && (Owner->getParameterNum(II) >= 0 ||
+                  (Tokens.size() > 1 && Tokens[1].is(tok::hashhash))))
+      return {};
+    const MacroInfo *MI = PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
+    if (!MI && Name.is(tok::kw___attribute))
+      break;
+    if (!MI || MI->isBuiltinMacro() || llvm::is_contained(Active, MI))
+      return {};
+    ArrayRef<Token> Rest = Tokens.drop_front();
+    ArrayRef<Token> Body = MI->tokens();
+    const MacroInfo *BodyOwner = MI;
+    SourceLocation MacroEnd = Name.getEndLoc();
+    if (MI->isFunctionLike()) {
+      ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
+      if (Args.empty())
+        return {};
+      MacroEnd = Args.back().getEndLoc();
+      if (MI->getNumParams() == 1 && Body.size() == 1 &&
+          Body.front().is(tok::identifier) &&
+          Body.front().getIdentifierInfo() == MI->params().front()) {
+        Body = Args.drop_front().drop_back();
+        BodyOwner = Owner;
+      }
+    }
+    Active.push_back(MI);
+    SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
+    Active.pop_back();
+    if (AttrEnd.isInvalid())
+      return {};
+    if (!Body.empty()) {
+      // An attribute and '=' in the same expansion cannot be separated.
+      if (AttrEnd != Loc)
+        return {};
+      break;
+    }
+    if (AttrEnd != Loc)
+      End = MacroEnd;
+    Tokens = Rest;
+  }
+  return End;
 }
 
 void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
@@ -147,7 +230,7 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
 
   // FIXME: Instead of re-lexing and looking for the 'virtual' token,
   // store the location of 'virtual' in each FunctionDecl.
-  const SmallVector<Token, 16> Tokens = parseTokens(FileRange, Result);
+  const SmallVector<Token, 16> Tokens = parseTokens(FileRange, *PP);
 
   // Add 'override' on inline declarations that don't already have it.
   if (!HasFinal && !HasOverride) {
@@ -157,11 +240,26 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
         !Context.Idents.get(OverrideSpelling).hasMacroDefinition())
       return;
 
-    Diag << FixItHint::CreateInsertion(
-        Lexer::getLocForEndOfToken(
-            Method->getTypeSourceInfo()->getTypeLoc().getEndLoc(), 0, Sources,
-            getLangOpts()),
-        (" " + OverrideSpelling).str());
+    SourceLocation InsertLoc = Lexer::getLocForEndOfToken(
+        Method->getTypeSourceInfo()->getTypeLoc().getEndLoc(), 0, Sources,
+        getLangOpts());
+    if (Method->isDeletedAsWritten() && InsertLoc.isValid()) {
+      ArrayRef<Token> Suffix = ArrayRef(Tokens).drop_while([&](const Token &T) {
+        return Sources.isBeforeInTranslationUnit(T.getLocation(), InsertLoc);
+      });
+      SmallVector<const MacroInfo *, 4> Active;
+      InsertLoc = skipAttributes(Suffix, InsertLoc, *PP, Active);
+    }
+    if (Method->isDeletedAsWritten() && InsertLoc.isInvalid())
+      return;
+
+    std::string Insertion = (" " + OverrideSpelling).str();
+    Token NextToken;
+    if (InsertLoc.isValid() &&
+        !Lexer::getRawToken(InsertLoc, NextToken, Sources, getLangOpts()) &&
+        NextToken.is(tok::raw_identifier))
+      Insertion += ' ';
+    Diag << FixItHint::CreateInsertion(InsertLoc, Insertion);
   }
 
   if (HasFinal && HasOverride && !AllowOverrideAndFinal)

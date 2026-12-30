@@ -7373,6 +7373,7 @@ TreeTransform<Derived>::TransformPackIndexingType(TypeLocBuilder &TLB,
 
         PackIndexingTypeLoc Loc = TLB.push<PackIndexingTypeLoc>(Out);
         Loc.setEllipsisLoc(TL.getEllipsisLoc());
+        Loc.setRBracketLoc(TL.getRBracketLoc());
         return Out;
       }
       SubtitutedTypes.push_back(Pack);
@@ -7412,6 +7413,7 @@ TreeTransform<Derived>::TransformPackIndexingType(TypeLocBuilder &TLB,
 
   PackIndexingTypeLoc Loc = TLB.push<PackIndexingTypeLoc>(Out);
   Loc.setEllipsisLoc(TL.getEllipsisLoc());
+  Loc.setRBracketLoc(TL.getRBracketLoc());
   return Out;
 }
 

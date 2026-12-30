@@ -61,6 +61,54 @@ when `-fexperimental-library` is passed:
 - The parallel algorithms library (`<execution>` and the associated algorithms)
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
+- In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
+  It supports default, count, fill and initializer-list construction, iteration,
+  element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
+  checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
+  The fallible operations return `std::optional<T&>`.
+  The explicit count constructor default-inserts elements. The fill constructor
+  copies the supplied value. For `using V = std::inplace_vector<int, 4>`, `V(3)`
+  contains three zeros and `V(3, 7)` contains three copies of `7`. Braces select
+  the initializer-list constructor, so `V{3}` contains one element and `V{3, 7}`
+  contains two. All three constructors throw `std::bad_alloc` if the requested
+  size exceeds capacity.
+  The iterator-pair constructor accepts two input iterators of the same type.
+  It constructs each element directly from the dereferenced iterator and
+  throws `std::bad_alloc` on overflow. For random-access iterators the
+  constructor checks the distance before reading elements. This requires
+  the distance to fit in the iterator's `difference_type`. For other iterator
+  categories it checks capacity as it goes, so overflow can leave part of
+  the input consumed.
+  The `std::from_range` constructor accepts an input range whose reference
+  type is implicitly convertible to the element type. If `std::ranges::size(rg)`
+  is a constant expression, a size above capacity is a compile-time error
+  ([LWG 4396](https://cplusplus.github.io/LWG/issue4396)). Otherwise, overflow
+  throws `std::bad_alloc`.
+  `append_range(rg)` accepts the same input ranges. If the range exceeds the
+  remaining capacity, it throws `std::bad_alloc` even for a fixed-size array.
+  This implementation destroys any elements appended before an exception
+  and restores the original size. Both operations can consume part of an
+  unsized range. Moves from the source are not undone.
+  `assign_range(rg)` replaces the elements from a non-overlapping input range.
+  The range must satisfy the same conversion and constant size requirements
+  as the `std::from_range` constructor. Each element must be constructible
+  from the dereferenced iterator, and `std::assignable_from<T&, std::ranges::range_reference_t<R>>`
+  must hold. Assignment invalidates references, pointers and iterators to the
+  old elements. Runtime overflow throws `std::bad_alloc`. An exception can
+  leave the vector partially updated and the input partially consumed.
+  For nonzero capacity, the experimental implementation requires a
+  cv-unqualified element type. The vector itself supports only trivial copy
+  and move operations. A nontrivial move is rejected even when copying is trivial.
+  Non-scalar elements require runtime initialization for nonzero capacity
+  until `std::start_lifetime` is available. Zero capacity and simple scalar
+  operations such as appending integers support constant evaluation.
+  For bounded array elements such as `int[2]`, a vector with nonzero capacity
+  can be default-constructed, but `emplace_back()`, the count constructor and
+  `resize(n)` fail to compile even for a count of zero. These calls require
+  [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
+  With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
+  Other constructors and assignment overloads, positional insertion and erasure,
+  comparisons and swap are pending. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).

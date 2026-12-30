@@ -15,6 +15,7 @@
 #include "TokenAnnotator.h"
 #include "FormatToken.h"
 #include "clang/Basic/TokenKinds.h"
+#include "clang/Lex/Lexer.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/Debug.h"
 
@@ -4361,6 +4362,32 @@ void TokenAnnotator::calculateFormattingInformation(AnnotatedLine &Line) const {
         !Line.IsModuleOrImportDecl &&
         (Current->MustBreakBefore || canBreakBefore(Line, *Current));
 
+    // Preserve C++26 ^^, [: and :] without forming them from separate tokens.
+    // The raw lexer splits [::: as [ :: : instead of [: :: ([lex.pptoken]).
+    if (LangOpts.CPlusPlus26 && Style.Language == FormatStyle::LK_Cpp &&
+        !Prev->Finalized && !Current->Finalized) {
+      const auto *Scope = Current->is(tok::coloncolon) ? Current : Prev;
+      if ((Prev->TokenText == "^" && Current->TokenText == "^") ||
+          (Prev->TokenText == "[" && Current->TokenText == ":") ||
+          (Prev->TokenText == ":" && Current->TokenText == "]") ||
+          (Scope->is(tok::coloncolon) && Scope->Previous && Scope->Next &&
+           Scope->Previous->TokenText == "[" &&
+           Scope->Next->TokenText == ":")) {
+        Current->SpacesRequiredBefore = Current->hasWhitespaceBefore();
+        if (Current->NewlinesBefore && !Current->HasUnescapedNewline) {
+          // Phase 2 removes escaped newlines before tokenization [lex.phases].
+          const char *AfterPrev = Prev->TokenText.end();
+          const auto Next = Lexer::getCharAndSizeNoWarn(AfterPrev, LangOpts);
+          Current->SpacesRequiredBefore =
+              AfterPrev + Next.Size - 1 != Current->TokenText.begin();
+        }
+        if (!Current->SpacesRequiredBefore) {
+          Current->MustBreakBefore = false;
+          Current->CanBreakBefore = false;
+        }
+      }
+    }
+
     if (Current->is(TT_FunctionDeclarationLParen)) {
       InParameterList = true;
     } else if (Current->is(tok::r_paren)) {
@@ -4863,7 +4890,7 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
     if (Right.isNot(TT_OverloadedOperatorLParen))
       return false;
   }
-  if (Right.is(tok::ellipsis)) {
+  if (Right.is(tok::ellipsis) && Left.isNot(TT_StructuredBindingLSquare)) {
     return Left.Tok.isLiteral() || (Left.is(tok::identifier) && BeforeLeft &&
                                     BeforeLeft->is(tok::kw_case));
   }

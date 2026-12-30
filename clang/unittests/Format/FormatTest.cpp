@@ -23101,6 +23101,21 @@ TEST_F(FormatTest, StructuredBindings) {
   verifyFormat("auto const &[ a, b ] = f();", Spaces);
 }
 
+TEST_F(FormatTest, StructuredBindingPacks) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  verifyFormat("auto [... head, last] = f();", "auto[...head,last]=f();",
+               Style);
+  verifyFormat("auto [a, ... mid, b] = f();", "auto[a,...mid,b]=f();", Style);
+  verifyFormat("auto [first, ... tail] = f();", "auto[first,...tail]=f();",
+               Style);
+
+  Style.SpacesInSquareBrackets = true;
+  verifyFormat("auto [ ... head, last ] = f();", "auto[...head,last]=f();",
+               Style);
+  verifyFormat("auto &[ ... all ] = f();", "auto&[...all]=f();", Style);
+}
+
 TEST_F(FormatTest, FileAndCode) {
   EXPECT_EQ(FormatStyle::LK_C, guessLanguage("foo.c", ""));
   EXPECT_EQ(FormatStyle::LK_C, guessLanguage("foo.c.in", ""));
