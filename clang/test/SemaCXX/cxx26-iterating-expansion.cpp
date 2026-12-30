@@ -144,7 +144,7 @@ struct Distance : It {
 static constexpr Sized<Distance> one{1};
 template <const Sized<Distance> &A> constexpr int distance() {
   int n = 0;
-  template for (auto x : A) { n += x.get<3>(); }
+  template for (auto x : A) { n += (x).get<3>(); }
   return n;
 }
 static_assert(distance<one>() == 3);

@@ -339,13 +339,11 @@ BuildExpansionIteratorInit(Sema &S, CXXExpansionStmtPattern *Expansion) {
 // nonempty expansion, so a failed deduction here is not a diagnostic.
 static bool TryDeduceExpansionVariableType(Sema &S,
                                            CXXExpansionStmtPattern *Expansion,
-                                           bool KnownNonempty) {
+                                           bool AllowReturnTypeDeduction) {
   VarDecl *Var = Expansion->getExpansionVariable();
 
   Sema::TentativeAnalysisScope Tentative(S);
-  // Deducing an operator's return type could instantiate its body even if
-  // substitution later produces an empty range.
-  S.getSFINAEContext()->AllowReturnTypeDeduction = KnownNonempty;
+  S.getSFINAEContext()->AllowReturnTypeDeduction = AllowReturnTypeDeduction;
   EnterExpressionEvaluationContext Unevaluated(
       S, Sema::ExpressionEvaluationContext::Unevaluated);
   SourceLocation Loc = Expansion->getColonLoc();
@@ -373,6 +371,35 @@ static bool TryDeduceExpansionVariableType(Sema &S,
     return false;
   Var->setType(Type);
   return true;
+}
+
+// [temp.dep.expr], [dcl.spec.auto]: Member lookup needs the element type
+// even when the distance is unknown or zero. Only now instantiate operators
+// whose return types could not be determined from their declarations.
+ExprResult Sema::ResolveExpansionMemberBase(Expr *Base) {
+  if (auto *Paren = dyn_cast<ParenExpr>(Base)) {
+    ExprResult Sub = ResolveExpansionMemberBase(Paren->getSubExpr());
+    if (Sub.isInvalid())
+      return ExprError();
+    if (Sub.get() == Paren->getSubExpr())
+      return Base;
+    return ActOnParenExpr(Paren->getLParen(), Paren->getRParen(), Sub.get());
+  }
+
+  auto *Ref = dyn_cast<DeclRefExpr>(Base);
+  auto *Var = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+  if (!Var || !Var->isCXXForRangeDecl())
+    return Base;
+  auto *ESD = dyn_cast<CXXExpansionStmtDecl>(Var->getDeclContext());
+  auto *Pattern = ESD ? ESD->getExpansionPattern() : nullptr;
+  if (!Pattern || !Pattern->isIterating() ||
+      Pattern->getExpansionVariable() != Var ||
+      !Var->getType()->getContainedAutoType() ||
+      !TryDeduceExpansionVariableType(*this, Pattern,
+                                      /*AllowReturnTypeDeduction=*/true))
+    return Base;
+
+  return BuildDeclarationNameExpr(CXXScopeSpec(), Ref->getNameInfo(), Var);
 }
 
 StmtResult Sema::ActOnCXXExpansionStmtPattern(
@@ -429,8 +456,8 @@ StmtResult Sema::ActOnCXXExpansionStmtPattern(
       !ExpansionVar->getType()->getContainedAutoType())
     return Result;
 
-  // Only a known nonempty range can require instantiating an operator body
-  // to deduce its return type. Pointer elements need no such lookup.
+  // Avoid instantiating an operator body for a possibly empty range unless
+  // member lookup needs the type. Pointer elements need no such lookup.
   if (!Pattern->getBeginVar()->getType()->isPointerType() &&
       !ExpansionInitializer->isValueDependent()) {
     ContextRAII Ctx(*this, CurContext->getParent(), /*NewThis=*/false);

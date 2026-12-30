@@ -16146,6 +16146,8 @@ public:
       Stmt *Expansion, Stmt *Body,
       std::optional<uint64_t> NumInstantiations = std::nullopt);
 
+  ExprResult ResolveExpansionMemberBase(Expr *Base);
+
   StmtResult BuildCXXEnumeratingExpansionStmtPattern(Decl *ESD, Stmt *Init,
                                                      Stmt *ExpansionVar,
                                                      SourceLocation LParenLoc,
