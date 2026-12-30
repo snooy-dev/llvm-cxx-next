@@ -6866,6 +6866,28 @@ QualType ASTContext::getReferenceQualifiedType(const Expr *E) const {
   llvm_unreachable("Unknown value kind");
 }
 
+// An expansion element can contribute value dependence through a compound
+// operand. Only follow subexpressions that still need substitution.
+static bool referencesExpansionVariable(const Expr *E) {
+  SmallVector<const Expr *, 8> Worklist{E};
+  while (!Worklist.empty()) {
+    const Expr *Current = Worklist.pop_back_val();
+    if (const auto *Ref = dyn_cast<DeclRefExpr>(Current)) {
+      const auto *Var = dyn_cast<VarDecl>(Ref->getDecl());
+      // References declared in the pattern can inherit the element's value
+      // dependence. Their initializers may still be unread during PCH import.
+      if (Var && isa_and_present<CXXExpansionStmtDecl>(Var->getDeclContext()))
+        return true;
+      continue;
+    }
+    for (const Stmt *Child : Current->children())
+      if (const auto *Sub = dyn_cast_if_present<Expr>(Child);
+          Sub && Sub->isInstantiationDependent())
+        Worklist.push_back(Sub);
+  }
+  return false;
+}
+
 /// Unlike many "get<Type>" functions, we don't unique DecltypeType
 /// nodes. This would never be helpful, since each such type has its own
 /// expression, and would not give a significant memory saving, since there
@@ -6876,19 +6898,14 @@ QualType ASTContext::getDecltypeType(Expr *E, QualType UnderlyingType) const {
   //   unique dependent type. Two such decltype-specifiers refer to the same
   //   type only if their expressions are equivalent (14.5.6.1).
 
-  // C++26 [temp.type], [temp.dep.expr]: The name of an iterating expansion
-  // variable is value-dependent, but its type can already be known.
-  bool KnownElement = false;
-  if (E->isValueDependent() && !E->isTypeDependent() &&
-      !UnderlyingType.isNull() && !UnderlyingType->isDependentType()) {
-    if (auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParens()))
-      if (auto *Var = dyn_cast<VarDecl>(Ref->getDecl()))
-        KnownElement = Var->isCXXForRangeDecl() &&
-                       Var->getDeclContext()->isExpansionStmt();
-  }
-
+  // C++26 [temp.type], [temp.dep.expr]: Check the type dependence of the
+  // whole operand. An expansion variable's value can vary from block to
+  // block without changing the type of an expression such as &x or *&x.
   QualType CanonType;
-  if (!E->isInstantiationDependent() || KnownElement) {
+  if (!E->isInstantiationDependent() ||
+      (getLangOpts().CPlusPlus26 && !E->isTypeDependent() &&
+       !UnderlyingType.isNull() && !UnderlyingType->isDependentType() &&
+       referencesExpansionVariable(E))) {
     CanonType = getCanonicalType(UnderlyingType);
   } else if (!UnderlyingType.isNull()) {
     CanonType = getDecltypeType(E, QualType());

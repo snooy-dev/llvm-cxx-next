@@ -16156,6 +16156,7 @@ public:
     return Var && Var->isCXXForRangeDecl() &&
            Var->getDeclContext()->isExpansionStmt();
   }
+  bool ResolveExpansionVariableType(VarDecl *Var);
   ExprResult ResolveExpansionVariable(Expr *E);
 
   StmtResult BuildCXXEnumeratingExpansionStmtPattern(Decl *ESD, Stmt *Init,

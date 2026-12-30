@@ -373,9 +373,23 @@ static bool TryDeduceExpansionVariableType(Sema &S,
   return true;
 }
 
-// [temp.dep.expr], [dcl.spec.auto]: An operand can need the element type
-// even when the distance is unknown or zero. Only now instantiate operators
-// whose return types could not be determined from their declarations.
+// [temp.dep.expr], [dcl.spec.auto]: An operand or capture can need the element
+// type even when the distance is unknown or zero. Only now instantiate
+// operators whose return types could not be determined from their declarations.
+bool Sema::ResolveExpansionVariableType(VarDecl *Var) {
+  auto *ESD = dyn_cast<CXXExpansionStmtDecl>(Var->getDeclContext());
+  auto *Pattern = ESD ? ESD->getExpansionPattern() : nullptr;
+  if (!Pattern || !Pattern->isIterating() ||
+      Pattern->getExpansionVariable() != Var ||
+      !Var->getType()->getContainedAutoType())
+    return false;
+
+  // Another operand of the same expression may already have deduced the type.
+  return !Var->getType()->isDependentType() ||
+         TryDeduceExpansionVariableType(*this, Pattern,
+                                        /*AllowReturnTypeDeduction=*/true);
+}
+
 ExprResult Sema::ResolveExpansionVariable(Expr *Base) {
   if (auto *Paren = dyn_cast<ParenExpr>(Base)) {
     ExprResult Sub = ResolveExpansionVariable(Paren->getSubExpr());
@@ -390,17 +404,7 @@ ExprResult Sema::ResolveExpansionVariable(Expr *Base) {
   if (!Ref)
     return Base;
   auto *Var = cast<VarDecl>(Ref->getDecl());
-  auto *ESD = cast<CXXExpansionStmtDecl>(Var->getDeclContext());
-  auto *Pattern = ESD->getExpansionPattern();
-  if (!Pattern || !Pattern->isIterating() ||
-      Pattern->getExpansionVariable() != Var ||
-      !Var->getType()->getContainedAutoType())
-    return Base;
-
-  // Another operand of the same expression may already have deduced the type.
-  if (Var->getType()->isDependentType() &&
-      !TryDeduceExpansionVariableType(*this, Pattern,
-                                      /*AllowReturnTypeDeduction=*/true))
+  if (!ResolveExpansionVariableType(Var))
     return Base;
 
   return BuildDeclarationNameExpr(CXXScopeSpec(), Ref->getNameInfo(), Var);
