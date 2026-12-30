@@ -72,6 +72,11 @@ when `-fexperimental-library` is passed:
   vector unchanged. A nonempty erasure invalidates iterators and references
   at or after the erasure point. If assignment throws, earlier changes can
   persist.
+  The non-member functions `std::erase(c, value)` and `std::erase_if(c, pred)`
+  return the number of elements removed and preserve the order of survivors.
+  The value can be a braced initializer or a different type comparable with
+  the elements. As with `std::remove`, if the value refers to an element of
+  `c`, moving survivors can change the value used in later comparisons.
   Copy and move construction support elements that cannot be assigned.
   A copy has independent storage and preserves the source. A moved-from
   vector remains valid and need not be empty. If construction throws,
@@ -147,7 +152,7 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Positional insertion, non-member `erase` and `erase_if`, comparisons and swap are pending.
+  Positional insertion, comparisons and swap are pending.
   The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
