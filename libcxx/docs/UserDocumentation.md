@@ -113,10 +113,18 @@ when `-fexperimental-library` is passed:
   `assign(il.begin(), il.end())`. It invalidates references, pointers and
   iterators to the old elements and throws `std::bad_alloc` on overflow.
   `v.assign({2, 7})` stores `2` and `7`, while `v.assign(2, 7)` stores two
-  copies of `7`. A dedicated `operator=(initializer_list<T>)` remains pending.
+  copies of `7`. The initializer-list assignment operator uses `assign(il)`
+  and returns a reference to the destination.
+  Copy and move assignment between vectors of the same type also return
+  the destination by reference. For nonzero capacity, the element must
+  support both construction and assignment from the corresponding source.
+  Copy assignment preserves the source. A moved-from vector remains valid
+  and need not be empty. If an element operation throws, earlier changes
+  and moves from the source can persist.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
-  and move operations. A nontrivial move is rejected even when copying is trivial.
+  and move construction. Nontrivial move construction is rejected even when
+  copy construction is trivial.
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.

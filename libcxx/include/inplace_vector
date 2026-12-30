@@ -36,7 +36,9 @@ namespace std {
 #    include <__cstddef/size_t.h>
 #    include <__fwd/optional.h>
 #    include <__iterator/iterator_traits.h>
+#    include <__iterator/move_iterator.h>
 #    include <__iterator/reverse_iterator.h>
+#    include <__memory/addressof.h>
 #    include <__memory/construct_at.h>
 #    include <__new/exceptions.h>
 #    include <__new/launder.h>
@@ -50,7 +52,11 @@ namespace std {
 #    include <__ranges/size.h>
 #    include <__type_traits/conditional.h>
 #    include <__type_traits/integral_constant.h>
+#    include <__type_traits/is_assignable.h>
+#    include <__type_traits/is_constructible.h>
 #    include <__type_traits/is_destructible.h>
+#    include <__type_traits/is_nothrow_assignable.h>
+#    include <__type_traits/is_nothrow_constructible.h>
 #    include <__type_traits/is_same.h>
 #    include <__type_traits/is_scalar.h>
 #    include <__type_traits/is_trivially_assignable.h>
@@ -117,6 +123,9 @@ struct __inplace_vector_storage<_Tp, 0> {
 
 template <class _Tp, size_t _Cap>
 class inplace_vector : private __inplace_vector_storage<_Tp, _Cap> {
+  static constexpr bool __nothrow_move_assign =
+      _Cap == 0 || (is_nothrow_move_assignable_v<_Tp> && is_nothrow_move_constructible_v<_Tp>);
+
 public:
   using value_type             = _Tp;
   using pointer                = _Tp*;
@@ -178,11 +187,32 @@ public:
     requires(_Cap == 0 || (is_trivially_copy_assignable_v<_Tp> && is_trivially_copy_constructible_v<_Tp> &&
                            is_trivially_destructible_v<_Tp>))
   = default;
-  constexpr inplace_vector& operator=(inplace_vector&&)
+  constexpr inplace_vector& operator=(const inplace_vector& __other) {
+    if (this != std::addressof(__other))
+      assign(__other.begin(), __other.end());
+    return *this;
+  }
+  inplace_vector& operator=(const inplace_vector&)
+    requires(_Cap != 0 && (!is_copy_assignable_v<_Tp> || !is_copy_constructible_v<_Tp>))
+  = delete;
+
+  constexpr inplace_vector& operator=(inplace_vector&&) noexcept(__nothrow_move_assign)
     requires(_Cap == 0 || (is_trivially_move_assignable_v<_Tp> && is_trivially_move_constructible_v<_Tp> &&
                            is_trivially_destructible_v<_Tp>))
   = default;
-  inplace_vector& operator=(inplace_vector&&) = delete;
+  constexpr inplace_vector& operator=(inplace_vector&& __other) noexcept(__nothrow_move_assign) {
+    if (this != std::addressof(__other))
+      assign(std::make_move_iterator(__other.begin()), std::make_move_iterator(__other.end()));
+    return *this;
+  }
+  inplace_vector& operator=(inplace_vector&&)
+    requires(_Cap != 0 && (!is_move_assignable_v<_Tp> || !is_move_constructible_v<_Tp>))
+  = delete;
+
+  constexpr inplace_vector& operator=(initializer_list<_Tp> __il) {
+    assign(__il);
+    return *this;
+  }
 
   template <class _InputIterator>
     requires __has_input_iterator_category<_InputIterator>::value
