@@ -367,6 +367,12 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
   change this rule. Clang does not define `__cpp_trivial_union` yet because
   the [P3726R2](https://wg21.link/P3726R2) lifetime changes are incomplete.
 
+- In C++26 and later, Clang requires a trivially copyable class to have a
+  trivial, non-deleted destructor and at least one eligible copy or move
+  constructor or assignment operator. Every eligible operation must be trivial.
+  This can change `std::is_trivially_copyable_v` and the availability of
+  `std::bit_cast` for both unions and non-union classes.
+
 - `#embed` ([P1967R14](https://wg21.link/P1967R14)) is no longer diagnosed as
   an extension in C++26 mode. In earlier C++ language modes, the directive is
   now diagnosed as a C++26 extension under `-Wc++26-extensions` (previously it
