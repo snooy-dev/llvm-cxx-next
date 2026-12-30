@@ -96,7 +96,8 @@ template <const R &A> constexpr int fixed_type() {
 static_assert(fixed_type<r>() == 6);
 
 namespace deduced {
-struct It {
+// Give each first use its own undeduced operator* specialization.
+template <int> struct It {
   int i;
   constexpr void operator++() { ++i; }
   constexpr bool operator!=(It y) const { return i != y.i; }
@@ -104,19 +105,49 @@ struct It {
   constexpr It operator+(int n) const { return {i + n}; }
   template <class = void> constexpr auto operator*() const { return X{}; }
 };
-struct R {
-  constexpr It begin() const { return {0}; }
-  constexpr It end() const { return {1}; }
+template <int N> struct R {
+  constexpr It<N> begin() const { return {0}; }
+  constexpr It<N> end() const { return {1}; }
 };
-static constexpr R r{};
+static constexpr R<0> r{};
+static constexpr R<1> alias_range{};
+static constexpr R<2> pointer_range{};
 
 // Member lookup needs the deduced return type even before A is known.
-template <const R &A> constexpr int sum() {
+template <const R<0> &A> constexpr int sum() {
   int n = 0;
   template for (auto x : A) { n += x.get<3>(); }
   return n;
 }
 static_assert(sum<r>() == 3);
+
+template <const R<1> &A> constexpr int through_alias() {
+  int n = 0;
+  template for (auto x : A) {
+    auto &v = x;
+    n += v.get<3>();
+  }
+  return n;
+}
+static_assert(through_alias<alias_range>() == 3);
+
+template <const R<2> &A> constexpr int through_pointer() {
+  int n = 0;
+  template for (auto x : A) { n += (&x)->get<3>(); }
+  return n;
+}
+static_assert(through_pointer<pointer_range>() == 3);
+
+template <auto &A> constexpr int indirect() {
+  int n = 0;
+  template for (auto x : A) {
+    auto &v = x;
+    n += v.template get<3>();
+    n += (&x)->template get<4>();
+  }
+  return n;
+}
+static_assert(indirect<r>() == 7);
 
 template <class I> struct Sized {
   int size;
@@ -124,7 +155,7 @@ template <class I> struct Sized {
   constexpr I end() const { return {size}; }
 };
 // Keep this return type independent of the deduction in sum<r>.
-struct EmptyIt : It {
+struct EmptyIt : It<0> {
   constexpr EmptyIt operator+(int n) const { return {{i + n}}; }
   template <class = void> constexpr auto operator*() const { return X{}; }
 };
@@ -136,7 +167,7 @@ template <const Sized<EmptyIt> &A> constexpr int known_empty() {
 }
 static_assert(known_empty<empty>() == 0);
 
-struct Distance : It {
+struct Distance : It<0> {
   template <class T> auto operator-(T) const { return 0; }
   constexpr X operator*() const { return {}; }
   constexpr Distance operator+(int n) const { return {{i + n}}; }
@@ -149,7 +180,7 @@ template <const Sized<Distance> &A> constexpr int distance() {
 }
 static_assert(distance<one>() == 3);
 
-struct Poison : It {
+struct Poison : It<0> {
   constexpr Poison operator+(int n) const { return {{i + n}}; }
   template <class = void> constexpr auto operator*() const {
     static_assert(false, "empty expansion instantiated dereference");
@@ -173,6 +204,13 @@ static_assert(dependent<r>() == 5);
 template <auto &A> void missing_template() {
   template for (auto x : A) {
     x.get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+  template for (auto x : A) {
+    auto &v = x;
+    v.get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+  template for (auto x : A) {
+    (&x)->get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
   }
 }
 

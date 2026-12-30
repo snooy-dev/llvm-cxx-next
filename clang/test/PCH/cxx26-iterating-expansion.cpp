@@ -37,7 +37,8 @@ struct Elements {
 };
 static constexpr Elements elements{};
 
-struct It {
+// Keep return type deduction independent across the three uses.
+template <int> struct It {
   int i;
   constexpr void operator++() { ++i; }
   constexpr bool operator!=(It y) const { return i != y.i; }
@@ -45,15 +46,28 @@ struct It {
   constexpr It operator+(int n) const { return {i + n}; }
   template <class = void> constexpr auto operator*() const { return Element{}; }
 };
-struct TypedRange {
-  constexpr It begin() const { return {0}; }
-  constexpr It end() const { return {1}; }
+template <int N> struct TypedRange {
+  constexpr It<N> begin() const { return {0}; }
+  constexpr It<N> end() const { return {1}; }
 };
-static constexpr TypedRange typed{};
+static constexpr TypedRange<0> typed{};
+static constexpr TypedRange<1> alias_range{};
+static constexpr TypedRange<2> pointer_range{};
 
-template <const TypedRange &A> constexpr int typed_members() {
+template <const TypedRange<0> &A> constexpr int typed_members() {
   int n = 0;
   template for (auto x : A) { n += x.get<3>(); }
+  return n;
+}
+
+template <const TypedRange<1> &A, const TypedRange<2> &B>
+constexpr int indirect_members() {
+  int n = 0;
+  template for (auto x : A) {
+    auto &v = x;
+    n += v.get<3>();
+  }
+  template for (auto x : B) { n += (&x)->get<4>(); }
   return n;
 }
 
@@ -68,4 +82,5 @@ static_assert(expanded() == 12);
 static_assert(delayed<3>() == 312);
 static_assert(members<elements>() == 7);
 static_assert(typed_members<typed>() == 3);
+static_assert(indirect_members<alias_range, pointer_range>() == 7);
 #endif
