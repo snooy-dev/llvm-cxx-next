@@ -398,7 +398,13 @@ C++23, informally referred to as C++26.</p>
  <tr>
   <td>Trivial unions</td>
   <td><a href="https://wg21.link/P3074">P3074R7</a></td>
-  <td class="none" align="center">No</td>
+  <td class="partial" align="center">
+    <details><summary>Clang 24 (Partial)</summary>
+      Clang implements the default constructor and destructor rules.
+      The lifetime changes in <a href="https://wg21.link/P3726R2">P3726R2</a>
+      are incomplete.
+    </details>
+  </td>
  </tr>
  <tr>
   <td>Partial program correctness</td>
