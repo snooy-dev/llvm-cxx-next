@@ -72,6 +72,22 @@ union NoCopy { Copy c; };
 static_assert(!__is_constructible(NoCopy, const NoCopy &));
 static_assert(!__is_assignable(NoCopy &, const NoCopy &));
 
+// [class.prop] requires at least one eligible copy or move operation.
+struct NoOps {
+  int i;
+  NoOps(const NoOps &) = delete;
+  NoOps &operator=(const NoOps &) = delete;
+  ~NoOps();
+};
+union NoEligible { NoOps value; int i; };
+static_assert(!__is_trivially_copyable(NoEligible));
+static_assert(!__is_trivially_copyable(Box<NoEligible>));
+static_assert(__is_trivially_destructible(NoEligible) == Cxx26);
+static_assert(!__is_constructible(NoEligible, const NoEligible &));
+static_assert(!__is_constructible(NoEligible, NoEligible &&));
+static_assert(!__is_assignable(NoEligible &, const NoEligible &));
+static_assert(!__is_assignable(NoEligible &, NoEligible &&));
+
 // C++26 [class.dtor]p7.2.1, before the proposed resolution of CWG3189.
 union Missing { Missing(int); }; // cxx26-note {{union has no viable default constructor}}
 union Ambiguous { // cxx26-note {{union has an ambiguous default constructor}}
@@ -99,6 +115,45 @@ void destroy(Missing *m, Ambiguous *a, DeletedCtor *d, Provided *p) {
 }
 
 #if __cplusplus > 202302L
+union ConstructOnly {
+  Y y;
+  ConstructOnly() = default;
+  ConstructOnly(const ConstructOnly &) = default;
+  ConstructOnly &operator=(const ConstructOnly &) = delete;
+};
+static_assert(__is_trivially_copyable(ConstructOnly));
+
+// Access does not affect eligibility. The more constrained deleted assignment
+// suppresses the defaulted one only when its constraint is satisfied.
+template <bool B> union AssignOnly {
+  Y y;
+  AssignOnly() = default;
+  AssignOnly(const AssignOnly &) = delete;
+private:
+  AssignOnly &operator=(const AssignOnly &) = default;
+  AssignOnly &operator=(const AssignOnly &) requires B = delete;
+};
+static_assert(!__is_assignable(AssignOnly<false> &, const AssignOnly<false> &));
+static_assert(__is_trivially_copyable(AssignOnly<false>));
+static_assert(!__is_trivially_copyable(AssignOnly<true>));
+
+// A deleted non-trivial operation is ineligible. An eligible non-trivial
+// operation prevents trivial copyability even with a trivial assignment.
+struct NonTrivialCopy {
+  NonTrivialCopy(const NonTrivialCopy &);
+  NonTrivialCopy &operator=(const NonTrivialCopy &) = default;
+  ~NonTrivialCopy();
+};
+union DeletedCopy { NonTrivialCopy value; };
+static_assert(!__is_constructible(DeletedCopy, const DeletedCopy &));
+static_assert(__is_trivially_copyable(DeletedCopy));
+union UserCopy {
+  Y y;
+  UserCopy() = default;
+  UserCopy(const UserCopy &);
+};
+static_assert(!__is_trivially_copyable(UserCopy));
+
 union Explicit {
   ~Explicit() = default;
   Explicit() = default;
