@@ -854,7 +854,9 @@ void PtrView::initializeElement(unsigned Index) const {
   }
   assert(IM.hasInitMap());
 
-  if (IM->initializeElement(Index))
+  // Even when all elements have been initialized, the map can still track
+  // an element whose lifetime ended before a sibling was written.
+  if (IM->initializeElement(Index) && IM->allElementsAlive())
     IM.noteAllInitialized();
 }
 
@@ -927,7 +929,7 @@ void PtrView::activate() const {
   PtrView B = *this;
   // Primitive array elements can't be activated individually, so
   // look at the array root instead.
-  if (B.getFieldDesc()->isPrimitiveArray() && B.isArrayElement())
+  if (B.inPrimitiveArray() && !B.isArrayRoot())
     B = B.getArray();
 
   while (!B.isRoot() && B.inUnion()) {
@@ -1206,8 +1208,12 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     R = APValue(APValue::UninitArray{}, NumElems, NumElems);
 
     OptPrimType ElemT = Ctx.classify(ElemTy);
+    bool UnionArray = ASTCtx.getLangOpts().CPlusPlus26 && Ptr.isUnionArray();
     for (unsigned I = 0; I != NumElems; ++I) {
       APValue &Slot = R.getArrayInitializedElt(I);
+      if (UnionArray &&
+          Ptr.atIndex(I).narrow().getLifetime() != Lifetime::Started)
+        continue;
       if (ElemT) {
         TYPE_SWITCH(*ElemT, Slot = Ptr.elem<T>(I).toAPValue(ASTCtx));
       } else {

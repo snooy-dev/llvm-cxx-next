@@ -2536,8 +2536,13 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
   if (Value.isArray()) {
     QualType EltTy = Type->castAsArrayTypeUnsafe()->getElementType();
     for (unsigned I = 0, N = Value.getArrayInitializedElts(); I != N; ++I) {
-      if (!CheckEvaluationResult(CERK, Info, DiagLoc, EltTy,
-                                 Value.getArrayInitializedElt(I), Kind,
+      const APValue &Elt = Value.getArrayInitializedElt(I);
+      // C++26 [intro.object]: only live elements of a union member
+      // contribute constituent values and references.
+      if (Elt.isAbsent() && Info.getLangOpts().CPlusPlus26 && SubobjectDecl &&
+          SubobjectDecl->getParent()->isUnion())
+        continue;
+      if (!CheckEvaluationResult(CERK, Info, DiagLoc, EltTy, Elt, Kind,
                                  SubobjectDecl, CheckedTemps))
         return false;
     }

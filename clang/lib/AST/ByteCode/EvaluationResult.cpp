@@ -58,26 +58,37 @@ static bool CheckArrayInitialized(InterpState &S, SourceLocation Loc,
   if (NumElems == 0)
     return true;
 
-  bool Result = true;
+  bool Primitive = BaseDesc->isPrimitiveArray();
+  if (Primitive && BasePtr.allElementsInitialized())
+    return true;
 
-  if (BaseDesc->isPrimitiveArray()) {
-    if (BasePtr.allElementsInitialized())
-      return true;
-    if (const FieldDecl *F = BasePtr.getField())
+  // C++26 [intro.object] excludes only elements outside their lifetime.
+  const FieldDecl *F = BasePtr.getField();
+  bool UnionArray = S.getLangOpts().CPlusPlus26 && BasePtr.isUnionArray();
+  if (Primitive && !UnionArray) {
+    if (F)
       DiagnoseUninitializedSubobject(S, Loc, F);
     return false;
   }
-  const Descriptor *ElemDesc = BaseDesc->ElemDesc;
 
-  if (ElemDesc->isRecord()) {
-    const Record *R = ElemDesc->ElemRecord;
-    for (size_t I = 0; I != NumElems; ++I) {
-      PtrView ElemPtr = BasePtr.atIndex(I).narrow();
-      Result &= CheckFieldsInitialized(S, Loc, ElemPtr, R);
+  bool Result = true;
+  for (size_t I = 0; I != NumElems; ++I) {
+    PtrView ElemPtr = BasePtr.atIndex(I).narrow();
+    if (S.getLangOpts().CPlusPlus26 && F &&
+        ElemPtr.getLifetime() != Lifetime::Started) {
+      if (UnionArray)
+        continue;
+      DiagnoseUninitializedSubobject(S, Loc, F);
+      return false;
     }
-  } else if (ElemDesc->isArray()) {
-    for (size_t I = 0; I != NumElems; ++I) {
-      PtrView ElemPtr = BasePtr.atIndex(I).narrow();
+    if (Primitive) {
+      if (!BasePtr.isElementInitialized(I)) {
+        DiagnoseUninitializedSubobject(S, Loc, F);
+        return false;
+      }
+    } else if (const Record *R = ElemPtr.getRecord()) {
+      Result &= CheckFieldsInitialized(S, Loc, ElemPtr, R);
+    } else if (BaseDesc->ElemDesc->isArray()) {
       Result &= CheckArrayInitialized(S, Loc, ElemPtr);
     }
   }
@@ -504,8 +515,11 @@ static bool lvalFields(InterpState &S, const ASTContext &Ctx, PtrView Ptr,
     return true;
   }
 
+  bool UnionArray = S.getLangOpts().CPlusPlus26 && Ptr.isUnionArray();
   if (FieldDesc->isPrimitiveArray() && FieldDesc->getPrimType() == PT_Ptr) {
     for (unsigned I = 0; I != FieldDesc->getNumElems(); ++I) {
+      if (UnionArray && Ptr.atIndex(I).getLifetime() != Lifetime::Started)
+        continue;
       Pointer Pointee = Ptr.elem<Pointer>(I);
 
       if (!Pointee.isBlockPointer() ||
@@ -524,6 +538,8 @@ static bool lvalFields(InterpState &S, const ASTContext &Ctx, PtrView Ptr,
 
     for (unsigned I = 0; I != FieldDesc->getNumElems(); ++I) {
       PtrView Elem = Ptr.atIndex(I).narrow();
+      if (UnionArray && Elem.getLifetime() != Lifetime::Started)
+        continue;
       if (!lvalFields(S, Ctx, Elem, FieldDesc->getElemQualType(), Info,
                       ConstexprKind, CheckedBlocks))
         return false;

@@ -37,6 +37,11 @@ void InitMap::startElementLifetime(unsigned I) {
   if ((data()[Bucket] & Mask)) {
     data()[Bucket] &= ~Mask;
     --DeadFields;
+    // The previous object's value does not initialize its replacement.
+    if (isElementInitialized(I)) {
+      data()[I / PER_FIELD] &= ~(T(1) << (I % PER_FIELD));
+      ++UninitFields;
+    }
   }
 }
 

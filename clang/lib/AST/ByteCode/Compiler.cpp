@@ -6243,7 +6243,14 @@ bool Compiler<Emitter>::visitAPValueInitializer(const APValue &Val,
       if (Elem.isIndeterminate())
         continue;
 
-      if (ElemT) {
+      // Restore inactive elements of a union array in a C++26 template
+      // parameter object.
+      if (Elem.isAbsent() && Ctx.getLangOpts().CPlusPlus26) {
+        if (!this->emitConstUint32(A, Info) ||
+            !this->emitArrayElemPtrUint32(Info) ||
+            !this->emitEndLifetime(Info) || !this->emitPopPtr(Info))
+          return false;
+      } else if (ElemT) {
         if (!this->visitAPValue(Elem, *ElemT, Info))
           return false;
         if (!this->emitInitElem(*ElemT, A, Info))

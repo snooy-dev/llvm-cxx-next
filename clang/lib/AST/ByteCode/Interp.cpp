@@ -1951,8 +1951,12 @@ bool checkDestructor(InterpState &S, CodePtr OpPC, const Pointer &Ptr) {
     return false;
   }
 
-  // Can't call a dtor on a global variable.
-  if (Ptr.isOpaquePointer() || Ptr.block()->isGlobal()) {
+  // An element's lifetime can end while initializing its containing array.
+  bool InitializingElement =
+      S.getLangOpts().CPlusPlus26 && Ptr.isArrayElement() && Ptr.getField() &&
+      Ptr.getDeclID() && Ptr.getDeclID() == S.P.getCurrentDecl();
+  if (Ptr.isOpaquePointer() ||
+      (Ptr.block()->isGlobal() && !InitializingElement)) {
     const SourceInfo &E = S.Current->getSource(OpPC);
     S.FFDiag(E, diag::note_constexpr_modify_global);
     return false;
