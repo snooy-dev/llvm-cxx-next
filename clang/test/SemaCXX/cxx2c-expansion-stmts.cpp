@@ -194,10 +194,18 @@ struct Array {
   constexpr const T* end() const { return data + size; }
 };
 
+// Give the missing-operator tests a valid nonzero distance so that the
+// corresponding per-element operation is required.
+struct Traversal {
+  int n = 0;
+  constexpr void operator++() { ++n; }
+  constexpr bool operator!=(int end) const { return n != end; }
+};
+
 struct NotInt {
-  struct iterator {};
+  struct iterator : Traversal {};
   constexpr iterator begin() const { return {}; }
-  constexpr iterator end() const { return {}; }
+  constexpr int end() const { return 1; }
 };
 
 void not_int() {
@@ -279,28 +287,27 @@ struct SizeNotICE {
 };
 
 struct PlusMissing {
-  struct iterator {
+  struct iterator : Traversal {
     friend constexpr __PTRDIFF_TYPE__ operator-(iterator, iterator) { return 7; }
-    constexpr iterator operator++() { return *this; }
     int constexpr operator*() const { return 7; }
   };
   constexpr iterator begin() const { return {}; }
-  constexpr iterator end() const { return {}; }
+  constexpr int end() const { return 1; }
 };
 
 struct DerefMissing {
-  struct iterator {
+  struct iterator : Traversal {
     friend constexpr __PTRDIFF_TYPE__ operator-(iterator, iterator) { return 7; }
     friend constexpr iterator operator+(iterator a, __PTRDIFF_TYPE__) { return a; }
   };
   constexpr iterator begin() const { return {}; }
-  constexpr iterator end() const { return {}; }
+  constexpr int end() const { return 1; }
 };
 
 struct MinusMissing {
-  struct iterator {};
+  struct iterator : Traversal {};
   constexpr iterator begin() const { return {}; }
-  constexpr iterator end() const { return {}; }
+  constexpr int end() const { return 1; }
 };
 
 void missing_funcs() {

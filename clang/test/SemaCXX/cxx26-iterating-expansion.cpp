@@ -17,6 +17,30 @@ constexpr int digits() {
 }
 static_assert(digits() == 12);
 
+static_assert([] {
+  int n = 0;
+  template for (auto x : range) {
+    n += x;
+  }
+  return n;
+}() == 3);
+
+static_assert([]<int>() {
+  int n = 0;
+  template for (auto x : range) {
+    n += x;
+  }
+  return n;
+}.operator()<0>() == 3);
+
+static_assert([]<auto &R>() {
+  int n = 0;
+  template for (auto x : R) {
+    n += x;
+  }
+  return n;
+}.operator()<range>() == 3);
+
 constexpr int init_statement() {
   int result = 0;
   template for (++result; auto i : range) {
@@ -25,6 +49,64 @@ constexpr int init_statement() {
   return result;
 }
 static_assert(init_statement() == 112);
+
+// Even with an explicit type the initializer depends on the expansion index.
+template <int> constexpr int explicit_type() {
+  int n = 0;
+  template for (constexpr int x : range) {
+    static_assert(x > 0);
+    n += x;
+  }
+  return n;
+}
+static_assert(explicit_type<0>() == 3);
+
+namespace forward_only {
+struct It {
+  int n;
+  constexpr void operator++() { ++n; }
+  constexpr bool operator!=(It rhs) const { return n != rhs.n; }
+  int operator*() const { return n; }
+};
+struct Range {
+  int size;
+  constexpr It begin() const { return {0}; }
+  constexpr It end() const { return {size}; }
+};
+static constexpr Range empty{0}, one{1};
+
+constexpr int zero() {
+  int n = 0;
+  template for (++n; int x : empty) {
+    static_assert(false);
+  }
+  return n;
+}
+static_assert(zero() == 1);
+
+template <auto &R> constexpr void delayed() {
+  template for (auto x : R) {}
+}
+static_assert((delayed<empty>(), true));
+
+void nonempty() {
+  template for (int x : one) {} // expected-error {{invalid operands to binary expression}} \
+                                   expected-note {{while attempting to construct 'begin - begin'}}
+}
+
+// Even an empty range needs a well-formed distance loop.
+struct NoIncrement {
+  constexpr bool operator!=(NoIncrement) const { return false; }
+};
+struct Invalid {
+  constexpr NoIncrement begin() const { return {}; }
+  constexpr NoIncrement end() const { return {}; }
+};
+void invalid() {
+  static constexpr Invalid r{};
+  template for (int x : r) {} // expected-error {{cannot increment value of type 'NoIncrement'}}
+}
+} // namespace forward_only
 
 namespace adl {
 struct Difference {

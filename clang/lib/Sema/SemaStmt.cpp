@@ -2814,7 +2814,10 @@ static StmtResult RebuildForRangeWithDereference(Sema &SemaRef, Scope *S,
 
 void Sema::ApplyForRangeOrExpansionStatementLifetimeExtension(
     VarDecl *RangeVar, ArrayRef<MaterializeTemporaryExpr *> Temporaries) {
-  if (Temporaries.empty())
+  // C++26 [class.temporary]p9 (CWG 3140) extends temporaries only if the
+  // expansion-initializer initializes a reference. An iterating expansion
+  // can deduce a non-reference type for its decltype(auto) range.
+  if (Temporaries.empty() || !RangeVar->getType()->isReferenceType())
     return;
 
   InitializedEntity Entity = InitializedEntity::InitializeVariable(RangeVar);

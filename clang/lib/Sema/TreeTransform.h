@@ -9682,8 +9682,8 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
   // Collect lifetime-extended temporaries in case this ends up being a
   // destructuring or iterating expansion statement.
   //
-  // CWG 3140: Additionally, for iterating expansions statements, we need to
-  // apply lifetime extension to the initializer of the range.
+  // CWG 3140: For iterating expansions this depends on whether the range
+  // is a reference after substitution.
   ExprResult ExpansionInitializer;
   StmtResult Range;
   SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
@@ -9727,8 +9727,7 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
         S->getLParenLoc(), S->getColonLoc(), S->getRParenLoc());
   } else if (S->isIterating()) {
     StmtResult Begin = TransformStmtInParentContext(S->getBeginVarStmt());
-    StmtResult Iter = TransformStmtInParentContext(S->getIterVarStmt());
-    if (Begin.isInvalid() || Iter.isInvalid())
+    if (Begin.isInvalid())
       return StmtError();
 
     // The expansion variable is part of the pattern only and never ends
@@ -9742,9 +9741,13 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
     NewPattern = CXXExpansionStmtPattern::CreateIterating(
         SemaRef.Context, NewESD, Init, ExpansionVar.getAs<DeclStmt>(),
         Range.getAs<DeclStmt>(), Begin.getAs<DeclStmt>(),
-        Iter.getAs<DeclStmt>(), S->getLParenLoc(), S->getColonLoc(),
+        /*Iter=*/nullptr, S->getLParenLoc(), S->getColonLoc(),
         S->getRParenLoc());
 
+    // Keep the loop variable dependent while transforming the body. Its
+    // initializer is built only for a nonempty expansion.
+    SemaRef.ActOnDependentForRangeInitializer(
+        NewPattern->getExpansionVariable(), Sema::BFRK_Build);
     SemaRef.ApplyForRangeOrExpansionStatementLifetimeExtension(
         NewPattern->getRangeVar(), LifetimeExtendTemps);
   } else if (S->isDependent()) {

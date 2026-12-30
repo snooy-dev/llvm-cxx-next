@@ -325,8 +325,8 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 - In C++26 mode, Clang now supports iterating expansion statements
   (`template for`, P1306R5) over static ranges. The iteration count must
   be a constant expression and fit in the AST limit of 1,048,575 expansions.
-  Clang checks iterator arithmetic even for empty ranges. References to
-  local `constexpr` objects that require P2686R5 remain unsupported.
+  Empty ranges run the preamble without requiring iterator arithmetic.
+  References to local `constexpr` objects that require P2686R5 remain unsupported.
 
 - Clang now supports friend declarations with a dependent nested name specifier. (#GH104057)
 

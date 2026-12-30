@@ -585,6 +585,12 @@ ExprDependence clang::computeDependence(DeclRefExpr *E, const ASTContext &Ctx) {
       if (Var->mightBeUsableInConstantExpressions(Ctx) &&
           Init->isValueDependent())
         Deps |= ExprDependence::ValueInstantiation;
+    } else if (Var->isCXXForRangeDecl() &&
+               Var->getDeclContext()->isExpansionStmt() &&
+               Var->mightBeUsableInConstantExpressions(Ctx)) {
+      // The initializer depends on the expansion index even when we defer
+      // building it until we know whether there are any iterations.
+      Deps |= ExprDependence::ValueInstantiation;
     }
 
     // - it names a static data member that is a dependent member of the
