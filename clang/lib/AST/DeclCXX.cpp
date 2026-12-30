@@ -612,27 +612,52 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
 }
 
 bool CXXRecordDecl::isTriviallyCopyable() const {
-  // C++0x [class]p5:
-  //   A trivially copyable class is a class that:
-  //   -- has no non-trivial copy constructors,
-  if (hasNonTrivialCopyConstructor()) return false;
-  //   -- has no non-trivial move constructors,
-  if (hasNonTrivialMoveConstructor()) return false;
-  //   -- has no non-trivial copy assignment operators,
-  if (hasNonTrivialCopyAssignment()) return false;
-  //   -- has no non-trivial move assignment operators, and
-  if (hasNonTrivialMoveAssignment()) return false;
-  //   -- has a trivial destructor.
-  if (!hasTrivialDestructor()) return false;
+  if (!hasTrivialDestructor())
+    return false;
+
+  // Preserve the pre-C++26 behavior based on C++0x [class]p5.
+  if (!getLangOpts().CPlusPlus26)
+    return !hasNonTrivialCopyConstructor() && !hasNonTrivialMoveConstructor() &&
+           !hasNonTrivialCopyAssignment() && !hasNonTrivialMoveAssignment();
 
   // C++26 [class.prop]p1.3 requires a non-deleted destructor. Both a union
   // and its enclosing class can have trivial but deleted destructors under
   // [class.dtor]p7.
-  if (getLangOpts().CPlusPlus26 && !hasSimpleDestructor() &&
-      hasDeletedDestructor())
+  if (!hasSimpleDestructor() && hasDeletedDestructor())
     return false;
 
-  return true;
+  // C++26 [class.prop]p1.1-2: at least one copy or move operation must be
+  // eligible, and every eligible operation must be trivial. Use the cached
+  // flags for implicit operations that have not yet been declared.
+  unsigned Eligible = 0;
+  if (needsImplicitCopyConstructor() && hasSimpleCopyConstructor())
+    Eligible |= SMF_CopyConstructor;
+  if (needsImplicitMoveConstructor() && hasSimpleMoveConstructor())
+    Eligible |= SMF_MoveConstructor;
+  if (needsImplicitCopyAssignment() && hasSimpleCopyAssignment())
+    Eligible |= SMF_CopyAssignment;
+  if (needsImplicitMoveAssignment() && hasSimpleMoveAssignment())
+    Eligible |= SMF_MoveAssignment;
+  if (Eligible & ~data().HasTrivialSpecialMembers)
+    return false;
+
+  constexpr unsigned CopyOrMove = SMF_CopyConstructor | SMF_MoveConstructor |
+                                  SMF_CopyAssignment | SMF_MoveAssignment;
+  if (Eligible && !(data().DeclaredNonTrivialSpecialMembers & CopyOrMove))
+    return true;
+
+  // The aggregate flags can include deleted functions. For declared
+  // operations, use the result of overload resolution and constraint checks.
+  bool HasEligible = Eligible != 0;
+  for (const CXXMethodDecl *MD : getDefinition()->methods()) {
+    if (MD->isDeleted() || MD->isIneligibleOrNotSelected() ||
+        !MD->isCopyOrMoveConstructorOrAssignment())
+      continue;
+    if (!MD->isTrivial())
+      return false;
+    HasEligible = true;
+  }
+  return HasEligible;
 }
 
 bool CXXRecordDecl::isTriviallyCopyConstructible() const {

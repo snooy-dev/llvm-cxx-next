@@ -123,6 +123,12 @@ union ConstructOnly {
 };
 static_assert(__is_trivially_copyable(ConstructOnly));
 
+union MoveOnly {
+  Y y;
+  MoveOnly &operator=(MoveOnly &&) = default;
+};
+static_assert(__is_trivially_copyable(MoveOnly));
+
 // Access does not affect eligibility. The more constrained deleted assignment
 // suppresses the defaulted one only when its constraint is satisfied.
 template <bool B> union AssignOnly {
@@ -153,6 +159,20 @@ union UserCopy {
   UserCopy(const UserCopy &);
 };
 static_assert(!__is_trivially_copyable(UserCopy));
+
+// Only the const overload is selected by the union's implicit copy constructor.
+struct Overloaded {
+  Overloaded(Overloaded &);
+  Overloaded(const Overloaded &) = default;
+  Overloaded &operator=(const Overloaded &) = delete;
+  ~Overloaded();
+};
+union SelectedCopy {
+  Overloaded value;
+  ~SelectedCopy() = default;
+};
+static_assert(__is_trivially_copyable(SelectedCopy));
+static_assert(__is_constructible(SelectedCopy, const SelectedCopy &));
 
 union Explicit {
   ~Explicit() = default;
