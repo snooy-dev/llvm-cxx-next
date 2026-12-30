@@ -1374,6 +1374,11 @@ void Sema::ActOnLambdaExpressionAfterIntroducer(LambdaIntroducer &Intro,
     if (C->Init.isUsable()) {
       addInitCapture(LSI, cast<VarDecl>(Var), C->Kind == LCK_ByRef);
     } else {
+      // A simple capture records the type before the lambda body can
+      // trigger deduction of the iteration variable's type.
+      if (getLangOpts().CPlusPlus26 && Underlying->isCXXForRangeDecl() &&
+          Underlying->getType()->isDependentType())
+        ResolveExpansionVariableType(Underlying);
       TryCaptureKind Kind = C->Kind == LCK_ByRef
                                 ? TryCaptureKind::ExplicitByRef
                                 : TryCaptureKind::ExplicitByVal;

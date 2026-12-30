@@ -862,14 +862,16 @@ public:
     return cast<VarDecl>(getBeginVarStmt()->getSingleDecl());
   }
 
+  /// The per-element iterator is absent until the expansion size is known
+  /// and nonzero.
   const DeclStmt *getIterVarStmt() const {
     assert(isIterating());
-    return cast<DeclStmt>(getSubStmt(ITER));
+    return cast_or_null<DeclStmt>(getSubStmt(ITER));
   }
 
   DeclStmt *getIterVarStmt() {
     assert(isIterating());
-    return cast<DeclStmt>(getSubStmt(ITER));
+    return cast_or_null<DeclStmt>(getSubStmt(ITER));
   }
 
   void setIterVarStmt(DeclStmt *S) {
@@ -878,13 +880,13 @@ public:
   }
 
   const VarDecl *getIterVar() const {
-    assert(isIterating());
-    return cast<VarDecl>(getIterVarStmt()->getSingleDecl());
+    return const_cast<CXXExpansionStmtPattern *>(this)->getIterVar();
   }
 
   VarDecl *getIterVar() {
-    assert(isIterating());
-    return cast<VarDecl>(getIterVarStmt()->getSingleDecl());
+    if (auto *Iter = getIterVarStmt())
+      return cast<VarDecl>(Iter->getSingleDecl());
+    return nullptr;
   }
 
   // Accessors for destructuring statements.

@@ -2097,7 +2097,10 @@ void CodeGenFunction::EmitAutoVarInit(const AutoVarEmission &emission) {
     assert(!capturedByInit && "constant init contains a capturing block?");
     if (emission.ConstantAggregateInitializer)
       constant = emission.ConstantAggregateInitializer;
-    else
+    // A constant range address does not account for the destruction of
+    // temporaries whose lifetime extends to the end of the loop.
+    else if (!D.isCXXForRangeImplicitVar() || !type->isReferenceType() ||
+             !isa<ExprWithCleanups>(Init->IgnoreParens()))
       constant = ConstantEmitter(*this).tryEmitAbstractForInitializer(D);
     if (constant && !constant->isNullValue() &&
         (trivialAutoVarInit !=

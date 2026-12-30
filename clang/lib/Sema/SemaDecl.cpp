@@ -14225,6 +14225,23 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
     return;
   }
 
+  // Keep the typed operand in the initializer as well as using it for
+  // deduction. Otherwise the pattern would still refer to a dependent auto.
+  if (getLangOpts().CPlusPlus26 && Init->isTypeDependent()) {
+    auto *List = dyn_cast<ParenListExpr>(Init);
+    Expr *Operand = List && List->getNumExprs() == 1 ? List->getExpr(0) : Init;
+    if (isUnresolvedExpansionVariable(Operand)) {
+      ExprResult Result = ResolveExpansionVariable(Operand);
+      if (Result.isInvalid()) {
+        ActOnInitializerError(VDecl);
+        return;
+      }
+      Init = List ? ParenListExpr::Create(Context, List->getLParenLoc(),
+                                          Result.get(), List->getRParenLoc())
+                  : Result.get();
+    }
+  }
+
   // C++11 [decl.spec.auto]p6. Deduce the type which 'auto' stands in for.
   if (VDecl->getType()->isUndeducedType()) {
     if (Init->containsErrors()) {

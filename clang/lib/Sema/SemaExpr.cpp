@@ -5292,7 +5292,8 @@ ExprResult Sema::ActOnArraySubscriptExpr(Scope *S, Expr *base,
   // resolution for the operator overload should get the first crack
   // at the overload.
   bool IsMSPropertySubscript = false;
-  if (base->getType()->isNonOverloadPlaceholderType()) {
+  if (base->getType()->isNonOverloadPlaceholderType() ||
+      isUnresolvedExpansionVariable(base)) {
     IsMSPropertySubscript = isMSPropertySubscriptExpr(*this, base);
     if (!IsMSPropertySubscript) {
       ExprResult result = CheckPlaceholderExpr(base);
@@ -6793,7 +6794,8 @@ bool Sema::CheckArgsForPlaceholders(MultiExprArg args) {
   // dying at the first failure.
   bool hasInvalid = false;
   for (size_t i = 0, e = args.size(); i != e; i++) {
-    if (isPlaceholderToRemoveAsArg(args[i]->getType())) {
+    if (isPlaceholderToRemoveAsArg(args[i]->getType()) ||
+        isUnresolvedExpansionVariable(args[i])) {
       ExprResult result = CheckPlaceholderExpr(args[i]);
       if (result.isInvalid()) hasInvalid = true;
       else args[i] = result.get();
@@ -7141,7 +7143,8 @@ ExprResult Sema::BuildCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
       return CallExpr::Create(Context, Fn, /*Args=*/{}, Context.VoidTy,
                               VK_PRValue, RParenLoc, CurFPFeatureOverrides());
     }
-    if (Fn->getType() == Context.PseudoObjectTy) {
+    if (Fn->getType() == Context.PseudoObjectTy ||
+        isUnresolvedExpansionVariable(Fn)) {
       ExprResult result = CheckPlaceholderExpr(Fn);
       if (result.isInvalid()) return ExprError();
       Fn = result.get();
@@ -7969,7 +7972,8 @@ ExprResult Sema::BuildInitList(SourceLocation LBraceLoc,
   // Immediately handle non-overload placeholders.  Overloads can be
   // resolved contextually, but everything else here can't.
   for (unsigned I = 0, E = InitArgList.size(); I != E; ++I) {
-    if (InitArgList[I]->getType()->isNonOverloadPlaceholderType()) {
+    if (InitArgList[I]->getType()->isNonOverloadPlaceholderType() ||
+        isUnresolvedExpansionVariable(InitArgList[I])) {
       ExprResult result = CheckPlaceholderExpr(InitArgList[I]);
 
       // Ignore failures; dropping the entire initializer list because
@@ -16741,7 +16745,8 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
         return ExprError();
       }
     }
-
+  }
+  if (LHSExpr->hasPlaceholderType() || isUnresolvedExpansionVariable(LHSExpr)) {
     ExprResult LHS = CheckPlaceholderExpr(LHSExpr);
     if (LHS.isInvalid()) return ExprError();
     LHSExpr = LHS.get();
@@ -16765,7 +16770,8 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
     if (getLangOpts().CPlusPlus && pty->getKind() == BuiltinType::Overload &&
         LHSExpr->getType()->isOverloadableType())
       return BuildOverloadedBinOp(*this, S, OpLoc, Opc, LHSExpr, RHSExpr);
-
+  }
+  if (RHSExpr->hasPlaceholderType() || isUnresolvedExpansionVariable(RHSExpr)) {
     ExprResult resolvedRHS = CheckPlaceholderExpr(RHSExpr);
     if (!resolvedRHS.isUsable()) return ExprError();
     RHSExpr = resolvedRHS.get();
@@ -17190,8 +17196,8 @@ ExprResult Sema::BuildUnaryOp(Scope *S, SourceLocation OpLoc,
          pty->getKind() == BuiltinType::UnknownAny ||
          pty->getKind() == BuiltinType::BoundMember))
       return CreateBuiltinUnaryOp(OpLoc, Opc, Input);
-
-    // Anything else needs to be handled now.
+  }
+  if (Input->hasPlaceholderType() || isUnresolvedExpansionVariable(Input)) {
     ExprResult Result = CheckPlaceholderExpr(Input);
     if (Result.isInvalid()) return ExprError();
     Input = Result.get();
@@ -22640,6 +22646,9 @@ static ExprResult diagnoseUnknownAnyExpr(Sema &S, Expr *E) {
 }
 
 ExprResult Sema::CheckPlaceholderExpr(Expr *E) {
+  if (isUnresolvedExpansionVariable(E))
+    return ResolveExpansionVariable(E);
+
   const BuiltinType *placeholderType = E->getType()->getAsPlaceholderType();
   if (!placeholderType) return E;
 
