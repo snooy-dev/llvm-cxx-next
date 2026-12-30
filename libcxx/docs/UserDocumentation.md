@@ -109,6 +109,11 @@ when `-fexperimental-library` is passed:
   `std::bad_alloc`. As in the iterator-pair constructor, only random-access
   iterators get an upfront length check. Failure can leave partial changes
   and consume part of the input.
+  `assign(il)` copies the initializer list's const elements as if by
+  `assign(il.begin(), il.end())`. It invalidates references, pointers and
+  iterators to the old elements and throws `std::bad_alloc` on overflow.
+  `v.assign({2, 7})` stores `2` and `7`, while `v.assign(2, 7)` stores two
+  copies of `7`. A dedicated `operator=(initializer_list<T>)` remains pending.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
@@ -120,7 +125,7 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Other constructors and assignment overloads, positional insertion and erasure,
+  Other constructors, positional insertion and erasure,
   comparisons and swap are pending. The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used

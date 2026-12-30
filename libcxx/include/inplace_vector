@@ -218,6 +218,8 @@ public:
     resize(__n, __u);
   }
 
+  constexpr void assign(initializer_list<_Tp> __il) { assign(__il.begin(), __il.end()); }
+
   constexpr ~inplace_vector()
     requires(_Cap == 0 || is_trivially_destructible_v<_Tp>)
   = default;
