@@ -20,6 +20,11 @@ union V2 {
 static_assert(!__is_destructible(V2));
 static_assert(!__is_trivially_copyable(V2));
 
+template <class T> struct Box { T value; };
+static_assert(__is_trivially_copyable(Box<V>) == Cxx26);
+static_assert(!__is_trivially_copyable(Box<V2>));
+static_assert(!__is_destructible(Box<V2>));
+
 void use() {
   U u; // pre26-error {{call to implicitly-deleted default constructor of 'U'}}
   V v; // pre26-error {{attempt to use a deleted function}}
@@ -129,6 +134,23 @@ static_assert(!__is_trivially_copyable(NonTrivial));
 static_assert(__has_trivial_destructor(NonTrivial)); // cxx26-warning {{builtin __has_trivial_destructor is deprecated}}
 static_assert(__has_trivial_destructor(V2)); // cxx26-warning {{builtin __has_trivial_destructor is deprecated}}
 NonTrivial n; // cxx26-error {{attempt to use a deleted function}}
+
+// [class.dtor]p7.1 also deletes the destructor of an enclosing class.
+struct Plain { NonTrivial value; };
+struct Derived : Box<V2> {};
+using Composite = Box<Box<NonTrivial>[2][3]>;
+static_assert(!__is_trivially_copyable(Plain));
+static_assert(!__is_trivially_copyable(Box<NonTrivial>));
+static_assert(!__is_trivially_copyable(Composite));
+static_assert(!__is_trivially_copyable(Derived));
+static_assert(!__is_destructible(Plain));
+static_assert(!__is_destructible(Composite));
+static_assert(!__is_destructible(Derived));
+
+union Nested { NonTrivial value; int other; };
+static_assert(__is_trivially_destructible(Nested));
+static_assert(__is_trivially_copyable(Nested));
+static_assert(__is_trivially_copyable(Box<Nested>));
 
 struct Inaccessible {
 private:
