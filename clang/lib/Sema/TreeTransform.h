@@ -9744,10 +9744,6 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
         /*Iter=*/nullptr, S->getLParenLoc(), S->getColonLoc(),
         S->getRParenLoc());
 
-    // Keep the loop variable dependent while transforming the body. Its
-    // initializer is built only for a nonempty expansion.
-    SemaRef.ActOnDependentForRangeInitializer(
-        NewPattern->getExpansionVariable(), Sema::BFRK_Build);
     SemaRef.ApplyForRangeOrExpansionStatementLifetimeExtension(
         NewPattern->getRangeVar(), LifetimeExtendTemps);
   } else if (S->isDependent()) {
@@ -9772,6 +9768,17 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
     // expansion statements never have a dependent size, we should never get
     // here.
     llvm_unreachable("destructuring pattern should never be instantiated");
+  }
+
+  // The initializer is deferred, so transforming the declaration alone
+  // would lose the type used for member lookup in the pattern.
+  if (NewPattern->isIterating()) {
+    QualType Type = S->getExpansionVariable()->getType();
+    if (Type->isDependentType())
+      SemaRef.ActOnDependentForRangeInitializer(
+          NewPattern->getExpansionVariable(), Sema::BFRK_Build);
+    else
+      NewPattern->getExpansionVariable()->setType(Type);
   }
 
   StmtResult Body = getDerived().TransformStmt(S->getBody());

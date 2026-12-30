@@ -2319,13 +2319,14 @@ Parser::ParseForStatement(SourceLocation *TrailingElseLoc,
   // of an auto-typed loop variable.
   StmtResult ForRangeStmt;
   StmtResult ForEachStmt;
+  std::optional<uint64_t> ExpansionSize;
 
   if (ESD) {
     ForRangeStmt = Actions.ActOnCXXExpansionStmtPattern(
         ESD, FirstPart.get(), ForRangeInfo.LoopVar.get(),
         ForRangeInfo.RangeExpr.get(), T.getOpenLocation(),
         ForRangeInfo.ColonLoc, T.getCloseLocation(),
-        ForRangeInfo.LifetimeExtendTemps);
+        ForRangeInfo.LifetimeExtendTemps, ExpansionSize);
   } else if (ForRangeInfo.ParsedForRangeDecl()) {
     ForRangeStmt = Actions.ActOnCXXForRangeStmt(
         getCurScope(), ForLoc, CoawaitLoc, FirstPart.get(),
@@ -2421,7 +2422,8 @@ Parser::ParseForStatement(SourceLocation *TrailingElseLoc,
                ? diag::ext_expansion_stmt_body_attr
                : diag::ext_expansion_stmt_body_not_compound_stmt);
 
-    return Actions.FinishCXXExpansionStmt(ForRangeStmt.get(), Body.get());
+    return Actions.FinishCXXExpansionStmt(ForRangeStmt.get(), Body.get(),
+                                          ExpansionSize);
   }
 
   if (ForRangeInfo.ParsedForRangeDecl())

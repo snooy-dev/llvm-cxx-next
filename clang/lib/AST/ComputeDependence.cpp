@@ -586,10 +586,10 @@ ExprDependence clang::computeDependence(DeclRefExpr *E, const ASTContext &Ctx) {
           Init->isValueDependent())
         Deps |= ExprDependence::ValueInstantiation;
     } else if (Var->isCXXForRangeDecl() &&
-               Var->getDeclContext()->isExpansionStmt() &&
-               Var->mightBeUsableInConstantExpressions(Ctx)) {
-      // The initializer depends on the expansion index even when we defer
-      // building it until we know whether there are any iterations.
+               Var->getDeclContext()->isExpansionStmt()) {
+      // A name introduced by an expansion's for-range-declaration is
+      // value-dependent even when its type is known and we have deferred
+      // building its initializer until we know the expansion is nonempty.
       Deps |= ExprDependence::ValueInstantiation;
     }
 

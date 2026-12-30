@@ -12838,6 +12838,10 @@ public:
     void setErrorOccurred() { HasErrorOcurred = true; }
 
     bool withAccessChecking() const { return WithAccessChecking; }
+
+    /// A tentative lookup may need to avoid instantiating a function body,
+    /// where errors would no longer be in the immediate context.
+    bool AllowReturnTypeDeduction = true;
   };
 
   /// RAII class used to indicate that we are performing provisional
@@ -16135,9 +16139,12 @@ public:
       CXXExpansionStmtDecl *ESD, Stmt *Init, Stmt *ExpansionVarStmt,
       Expr *ExpansionInitializer, SourceLocation LParenLoc,
       SourceLocation ColonLoc, SourceLocation RParenLoc,
-      ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps);
+      ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps,
+      std::optional<uint64_t> &ExpansionSize);
 
-  StmtResult FinishCXXExpansionStmt(Stmt *Expansion, Stmt *Body);
+  StmtResult FinishCXXExpansionStmt(
+      Stmt *Expansion, Stmt *Body,
+      std::optional<uint64_t> NumInstantiations = std::nullopt);
 
   StmtResult BuildCXXEnumeratingExpansionStmtPattern(Decl *ESD, Stmt *Init,
                                                      Stmt *ExpansionVar,

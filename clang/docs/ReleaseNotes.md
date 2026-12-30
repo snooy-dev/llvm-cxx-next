@@ -326,6 +326,9 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
   (`template for`, P1306R5) over static ranges. The iteration count must
   be a constant expression and fit in the AST limit of 1,048,575 expansions.
   Empty ranges run the preamble without requiring iterator arithmetic.
+  If the range length depends on a template argument and finding the
+  element type requires instantiating an operator with a deduced return
+  type, a member template call may still need an explicit `template`.
   References to local `constexpr` objects that require P2686R5 remain unsupported.
 
 - Clang now supports friend declarations with a dependent nested name specifier. (#GH104057)

@@ -5674,6 +5674,8 @@ void Sema::DiagnoseAutoDeductionFailure(const VarDecl *VDecl,
 bool Sema::DeduceReturnType(FunctionDecl *FD, SourceLocation Loc,
                             bool Diagnose) {
   assert(FD->getReturnType()->isUndeducedType());
+  if (auto *Trap = getSFINAEContext(); Trap && !Trap->AllowReturnTypeDeduction)
+    return true;
 
   // For a lambda's conversion operator, deduce any 'auto' or 'decltype(auto)'
   // within the return type from the call operator's type.

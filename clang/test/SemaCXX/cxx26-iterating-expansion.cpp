@@ -87,6 +87,14 @@ template <int N> constexpr int known() {
 }
 static_assert(known<4>() == 8);
 
+// The initializer can be value-dependent without being type-dependent.
+template <const R &A> constexpr int fixed_type() {
+  int n = 0;
+  template for (auto x : A) { n += x.get<6>(); }
+  return n;
+}
+static_assert(fixed_type<r>() == 6);
+
 template <auto &A> constexpr int dependent() {
   int n = 0;
   template for (auto x : A) { n += x.template get<5>(); }
@@ -97,6 +105,41 @@ static_assert(dependent<r>() == 5);
 template <auto &A> void missing_template() {
   template for (auto x : A) {
     x.get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+}
+
+// The per-element iterator need not have the type of begin.
+struct Cursor {
+  constexpr X operator*() & { return {}; }
+};
+struct It {
+  int n;
+  constexpr void operator++() { ++n; }
+  constexpr bool operator!=(It other) const { return n != other.n; }
+  int operator-(It) const;
+  constexpr Cursor operator+(int) const { return {}; }
+};
+struct ProxyRange {
+  int size;
+  constexpr It begin() const { return {0}; }
+  constexpr It end() const { return {size}; }
+};
+constexpr int proxy() {
+  static constexpr ProxyRange a{1}, empty{0};
+  int n = 0;
+  template for (auto x : a) { n += x.get<7>(); }
+  template for (auto x : empty) { n += x.get<8>(); }
+  return n;
+}
+static_assert(proxy() == 7);
+
+struct Empty : R {
+  constexpr auto end() const { return a; }
+};
+void empty() {
+  static constexpr Empty e{};
+  template for (auto x : e) {
+    static_assert(x.get<3>() == 0);
   }
 }
 } // namespace member_template
@@ -128,6 +171,23 @@ template <auto &R> constexpr void delayed() {
   template for (auto x : R) {}
 }
 static_assert((delayed<empty>(), true));
+
+// Looking up the type must not instantiate an unused operator's body.
+struct Unused : It {
+  template <class T> auto operator-(T) const {
+    static_assert(false, "empty expansion instantiated subtraction");
+    return 0;
+  }
+};
+struct Empty {
+  constexpr Unused begin() const { return {}; }
+  constexpr Unused end() const { return {}; }
+};
+static constexpr Empty e{};
+template <const Empty &A> constexpr void deferred() {
+  template for (auto x : A) {}
+}
+static_assert((deferred<e>(), true));
 
 void nonempty() {
   template for (int x : one) {} // expected-error {{invalid operands to binary expression}} \
