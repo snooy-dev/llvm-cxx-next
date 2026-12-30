@@ -62,10 +62,19 @@ when `-fexperimental-library` is passed:
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
-  It supports default, count, fill and initializer-list construction, iteration,
+  It supports default, count, fill, initializer-list, copy and move construction, iteration,
   element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
   checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
   The fallible operations return `std::optional<T&>`.
+  Copy and move construction support elements that cannot be assigned.
+  A copy has independent storage and preserves the source. A moved-from
+  vector remains valid and need not be empty. If construction throws,
+  the destination destroys its completed elements. Some source elements
+  may already have been moved from.
+  At positive capacity, a vector of trivially copy-constructible elements
+  still has a trivial copy constructor. If moving those elements requires
+  a nontrivial constructor, `std::is_trivially_copyable_v` for the vector
+  can change from `true` to `false` with this support for move construction.
   The explicit count constructor default-inserts elements. The fill constructor
   copies the supplied value. For `using V = std::inplace_vector<int, 4>`, `V(3)`
   contains three zeros and `V(3, 7)` contains three copies of `7`. Braces select
@@ -122,9 +131,8 @@ when `-fexperimental-library` is passed:
   and need not be empty. If an element operation throws, earlier changes
   and moves from the source can persist.
   For nonzero capacity, the experimental implementation requires a
-  cv-unqualified element type. The vector itself supports only trivial copy
-  and move construction. Nontrivial move construction is rejected even when
-  copy construction is trivial.
+  cv-unqualified element type. Copy and move construction require the
+  element to be constructible from `const T&` and `T&&`, respectively.
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
@@ -133,8 +141,8 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Other constructors, positional insertion and erasure,
-  comparisons and swap are pending. The feature-test macros remain undefined.
+  Positional insertion and erasure, comparisons and swap are pending.
+  The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).
