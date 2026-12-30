@@ -17,6 +17,13 @@ constexpr int digits() {
 }
 static_assert(digits() == 12);
 
+template <const Range &A> constexpr int capture() {
+  int n = 0;
+  template for (auto x : A) { n += [&x] { return x; }(); }
+  return n;
+}
+static_assert(capture<range>() == 3);
+
 static_assert([] {
   int n = 0;
   template for (auto x : range) {
@@ -80,6 +87,16 @@ constexpr int sum() {
   return n;
 }
 static_assert(sum() == 3);
+
+constexpr int through_decltype() {
+  int n = 0;
+  template for (auto x : r) {
+    decltype(&x) p = &x;
+    n += p->get<3>();
+  }
+  return n;
+}
+static_assert(through_decltype() == 3);
 
 template <int N> constexpr int known() {
   int n = 0;
@@ -168,6 +185,40 @@ static constexpr R<7> callable{};
 static constexpr R<8> indexable{};
 static_assert(postfix<callable, indexable>() == 3);
 
+template <const R<9> &A, const R<10> &B, const R<11> &C>
+constexpr int unevaluated() {
+  int n = 0;
+  template for (auto x : A) {
+    decltype(&x) p = &x;
+    static_assert(__is_same(decltype(p), X *));
+    n += p->get<3>();
+  }
+  template for (auto x : B) {
+    decltype(*&x) v = x;
+    static_assert(__is_same(decltype(v), X &));
+    n += v.get<3>();
+  }
+  template for (auto x : C) {
+    decltype(identity(*&x)) v = x;
+    n += v.get<4>();
+  }
+  return n;
+}
+static constexpr R<9> address{};
+static constexpr R<10> dereference{};
+static constexpr R<11> nested{};
+static_assert(unevaluated<address, dereference, nested>() == 10);
+
+template <const R<12> &A, const R<13> &B> constexpr int captures() {
+  int n = 0;
+  template for (auto x : A) { n += [&x] { return x.get<3>(); }(); }
+  template for (auto x : B) { n += [x] { return x.get<4>(); }(); }
+  return n;
+}
+static constexpr R<12> by_ref{};
+static constexpr R<13> by_copy{};
+static_assert(captures<by_ref, by_copy>() == 7);
+
 template <auto &A> constexpr int indirect() {
   int n = 0;
   template for (auto x : A) {
@@ -178,6 +229,19 @@ template <auto &A> constexpr int indirect() {
   return n;
 }
 static_assert(indirect<r>() == 7);
+
+template <auto &A> constexpr int dependent_uses() {
+  int n = 0;
+  template for (auto x : A) {
+    decltype(&x) p = &x;
+    decltype(*&x) v = x;
+    n += p->template get<1>() + v.template get<2>();
+    n += [&x] { return x.template get<3>(); }();
+    n += [x] { return x.template get<4>(); }();
+  }
+  return n;
+}
+static_assert(dependent_uses<r>() == 10);
 
 template <class I> struct Sized {
   int size;
@@ -241,6 +305,13 @@ template <auto &A> void missing_template() {
   }
   template for (auto x : A) {
     (&x)->get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+  template for (auto x : A) {
+    decltype(&x) p = &x;
+    p->get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+  template for (auto x : A) {
+    [&x] { return x.get<3>(); }(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
   }
 }
 

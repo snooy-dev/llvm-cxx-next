@@ -12,6 +12,12 @@ struct Range {
 };
 static constexpr Range range{};
 
+template <const Range &A> constexpr int capture() {
+  int n = 0;
+  template for (auto x : A) { n += [&x] { return x; }(); }
+  return n;
+}
+
 constexpr int expanded() {
   int n = 0;
   template for (auto x : range) {
@@ -37,7 +43,7 @@ struct Elements {
 };
 static constexpr Elements elements{};
 
-// Keep return type deduction independent across the three uses.
+// Keep return type deduction independent across uses.
 template <int> struct It {
   int i;
   constexpr void operator++() { ++i; }
@@ -53,6 +59,8 @@ template <int N> struct TypedRange {
 static constexpr TypedRange<0> typed{};
 static constexpr TypedRange<1> alias_range{};
 static constexpr TypedRange<2> pointer_range{};
+static constexpr TypedRange<3> decltype_range{};
+static constexpr TypedRange<4> capture_range{};
 
 template <const TypedRange<0> &A> constexpr int typed_members() {
   int n = 0;
@@ -72,6 +80,17 @@ constexpr int indirect_members() {
   return n;
 }
 
+template <const TypedRange<3> &A, const TypedRange<4> &B>
+constexpr int decltype_and_capture() {
+  int n = 0;
+  template for (auto x : A) {
+    decltype(&x) p = &x;
+    n += p->get<3>();
+  }
+  template for (auto x : B) { n += [&x] { return x.get<4>(); }(); }
+  return n;
+}
+
 template <auto &R> constexpr int members() {
   int n = 0;
   template for (auto x : elements) { n += x.get<3>(); }
@@ -79,9 +98,11 @@ template <auto &R> constexpr int members() {
   return n;
 }
 #else
+static_assert(capture<range>() == 3);
 static_assert(expanded() == 12);
 static_assert(delayed<3>() == 312);
 static_assert(members<elements>() == 7);
 static_assert(typed_members<typed>() == 3);
 static_assert(indirect_members<alias_range, pointer_range>() == 9);
+static_assert(decltype_and_capture<decltype_range, capture_range>() == 7);
 #endif
