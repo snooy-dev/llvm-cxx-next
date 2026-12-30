@@ -86,6 +86,9 @@ constexpr int decltype_and_capture() {
   template for (auto x : A) {
     decltype(&x) p = &x;
     n += p->get<3>();
+    auto &alias = x;
+    decltype(&alias) q = &alias;
+    n += q->get<1>();
   }
   template for (auto x : B) { n += [&x] { return x.get<4>(); }(); }
   return n;
@@ -104,5 +107,5 @@ static_assert(delayed<3>() == 312);
 static_assert(members<elements>() == 7);
 static_assert(typed_members<typed>() == 3);
 static_assert(indirect_members<alias_range, pointer_range>() == 9);
-static_assert(decltype_and_capture<decltype_range, capture_range>() == 7);
+static_assert(decltype_and_capture<decltype_range, capture_range>() == 8);
 #endif
