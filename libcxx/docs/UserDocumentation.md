@@ -101,6 +101,14 @@ when `-fexperimental-library` is passed:
   be Cpp17CopyInsertable and Cpp17CopyAssignable. The operation invalidates
   references, pointers and iterators to the old elements. Counts above capacity
   throw `std::bad_alloc`. If a copy throws, earlier assignments can persist.
+  `assign(first, last)` replaces the contents from a valid pair of same-type
+  Cpp17InputIterators. Neither endpoint may refer into the destination. The
+  input elements must be implicitly convertible to `T`, and `T` must support
+  construction and assignment from `*first`. The operation invalidates
+  references, pointers and iterators to the old elements. Overflow throws
+  `std::bad_alloc`. As in the iterator-pair constructor, only random-access
+  iterators get an upfront length check. Failure can leave partial changes
+  and consume part of the input.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
