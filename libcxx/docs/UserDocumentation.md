@@ -64,8 +64,14 @@ when `-fexperimental-library` is passed:
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
   It supports default, count, fill, initializer-list, copy and move construction, iteration,
   element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
-  checked, fallible and unchecked insertion at the back, `pop_back` and `clear`.
+  checked, fallible and unchecked insertion at the back, `pop_back`, `erase` and `clear`.
   The fallible operations return `std::optional<T&>`.
+  The members `erase(position)` and `erase(first, last)` require a
+  Cpp17MoveAssignable element type. They return a mutable iterator to the
+  next surviving element or the new `end()`. An empty range leaves the
+  vector unchanged. A nonempty erasure invalidates iterators and references
+  at or after the erasure point. If assignment throws, earlier changes can
+  persist.
   Copy and move construction support elements that cannot be assigned.
   A copy has independent storage and preserves the source. A moved-from
   vector remains valid and need not be empty. If construction throws,
@@ -141,7 +147,7 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Positional insertion and erasure, comparisons and swap are pending.
+  Positional insertion, non-member `erase` and `erase_if`, comparisons and swap are pending.
   The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
