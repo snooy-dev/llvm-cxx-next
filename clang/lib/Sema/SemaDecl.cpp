@@ -5991,6 +5991,7 @@ Decl *Sema::BuildAnonymousStructOrUnion(Scope *S, DeclSpec &DS,
   assert(TInfo && "couldn't build declarator info for anonymous struct/union");
 
   // Create a declaration for this anonymous struct/union.
+  Record->setAnonymousStructOrUnion(true);
   NamedDecl *Anon = nullptr;
   if (RecordDecl *OwningClass = dyn_cast<RecordDecl>(Owner)) {
     Anon = FieldDecl::Create(
@@ -6028,9 +6029,6 @@ Decl *Sema::BuildAnonymousStructOrUnion(Scope *S, DeclSpec &DS,
     ActOnUninitializedDecl(Anon);
   }
   Anon->setImplicit();
-
-  // Mark this as an anonymous struct/union type.
-  Record->setAnonymousStructOrUnion(true);
 
   // Add the anonymous struct/union object to the current
   // context. We'll be referencing this object when we refer to one of
@@ -16696,6 +16694,7 @@ Decl *Sema::ActOnStartOfFunctionDef(Scope *FnBodyScope, Decl *D,
       assert(inTemplateInstantiation() &&
              "There should be an active template instantiation on the stack "
              "when instantiating a generic lambda!");
+      Sema::ContextRAII EnterLambdaBody(*this, FD);
       RebuildLambdaScopeInfo(cast<CXXMethodDecl>(D));
     }
   } else {

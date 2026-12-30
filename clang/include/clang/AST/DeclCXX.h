@@ -885,6 +885,7 @@ public:
             needsOverloadResolutionForDestructor()) &&
            "destructor should not be deleted");
     data().DefaultedDestructorIsDeleted = true;
+    data().HasIrrelevantDestructor = false;
     // C++23 [dcl.constexpr]p3.2:
     //   if the function is a constructor or destructor, its class does not have
     //   any virtual base classes.
@@ -1021,7 +1022,11 @@ public:
   /// Determine whether we need to eagerly declare a destructor for this
   /// class.
   bool needsOverloadResolutionForDestructor() const {
-    return data().NeedOverloadResolutionForDestructor;
+    // C++26 [class.dtor]p7.2.1: a union's defaulted destructor depends on
+    // which constructor is selected for default-initialization.
+    return data().NeedOverloadResolutionForDestructor ||
+           (isUnion() && getLangOpts().CPlusPlus26 &&
+            (hasUserDeclaredConstructor() || hasInClassInitializer()));
   }
 
   /// Determine whether this class describes a lambda function object.
