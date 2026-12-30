@@ -22,8 +22,14 @@ int main(int, char**) {
   TEST_LIBCPP_ASSERT_FAILURE(v.pop_back(), "inplace_vector::pop_back called on an empty vector");
   v.push_back(1);
   TEST_LIBCPP_ASSERT_FAILURE(
+      v.erase(v.cend()), "inplace_vector::erase(iterator) called with a non-dereferenceable iterator");
+  TEST_LIBCPP_ASSERT_FAILURE(
+      v.erase(v.cend(), v.cbegin()), "inplace_vector::erase(first, last) called with invalid range");
+  TEST_LIBCPP_ASSERT_FAILURE(
       v.unchecked_push_back(2), "inplace_vector::unchecked_emplace_back called on a full vector");
   std::inplace_vector<int, 0> empty;
+  TEST_LIBCPP_ASSERT_FAILURE(
+      empty.erase(empty.cbegin()), "inplace_vector::erase(iterator) called with a non-dereferenceable iterator");
   TEST_LIBCPP_ASSERT_FAILURE(
       empty.unchecked_emplace_back(3), "inplace_vector::unchecked_emplace_back called on a full vector");
   return 0;
