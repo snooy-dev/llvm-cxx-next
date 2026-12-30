@@ -17,6 +17,33 @@ namespace {
 
 class BracesRemoverTest : public FormatTestBase {};
 
+TEST_F(BracesRemoverTest, NullStatementAfterLoop) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  Style.RemoveBracesLLVM = true;
+  for (bool RemoveSemicolon : {false, true}) {
+    Style.RemoveSemicolon = RemoveSemicolon;
+    verifyFormat("if (b) {\n"
+                 "  template for (auto i : {1, 2}) {\n"
+                 "    (void)i;\n"
+                 "  };\n"
+                 "} else {\n"
+                 "  (void)b;\n"
+                 "}",
+                 Style);
+  }
+
+  verifyFormat("if (b) {\n"
+               "  while (c) {\n"
+               "    f();\n"
+               "    g();\n"
+               "  };\n"
+               "} else {\n"
+               "  h();\n"
+               "}",
+               Style);
+}
+
 TEST_F(BracesRemoverTest, RemoveBraces) {
   FormatStyle Style = getLLVMStyle();
   Style.RemoveBracesLLVM = true;

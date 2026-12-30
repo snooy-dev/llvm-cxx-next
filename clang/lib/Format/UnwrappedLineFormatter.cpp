@@ -474,6 +474,7 @@ private:
     if (TheLine->Last->is(tok::l_brace) && FirstNonComment != TheLine->Last &&
         (FirstNonComment->isOneOf(tok::kw_if, tok::kw_while, tok::kw_for,
                                   TT_ForEachMacro) ||
+         TheLine->startsWithExpansionStatement() ||
          (TheLine->Last->is(TT_ExportLBrace) &&
           !Style.BraceWrapping.AfterExportBlock))) {
       return Style.AllowShortBlocksOnASingleLine != FormatStyle::SBS_Never
@@ -831,7 +832,8 @@ private:
       return 0;
     // Don't merge with loops, ifs, a single semicolon or a line comment.
     if (I[1]->First->isOneOf(tok::semi, tok::kw_if, tok::kw_for, tok::kw_while,
-                             TT_ForEachMacro, TT_LineComment)) {
+                             TT_ForEachMacro, TT_LineComment) ||
+        I[1]->startsWithExpansionStatement()) {
       return 0;
     }
     // Only inline simple if's (no nested if or else), unless specified
@@ -872,7 +874,7 @@ private:
         break;
       if (Line->First->isOneOf(tok::kw_if, tok::kw_for, tok::kw_switch,
                                tok::kw_while) ||
-          EndsWithComment) {
+          Line->startsWithExpansionStatement() || EndsWithComment) {
         return 0;
       }
       const auto *J = I + 2 + NumStmts;
@@ -933,9 +935,13 @@ private:
         return 0;
     }
 
-    auto IsCtrlStmt = [](const auto &Line) {
-      return Line.First->isOneOf(tok::kw_if, tok::kw_else, tok::kw_while,
-                                 tok::kw_do, tok::kw_for, TT_ForEachMacro);
+    auto IsLoop = [](const auto &Line) {
+      return Line.First->isOneOf(tok::kw_while, tok::kw_do, tok::kw_for,
+                                 TT_ForEachMacro) ||
+             Line.startsWithExpansionStatement();
+    };
+    auto IsCtrlStmt = [&IsLoop](const auto &Line) {
+      return Line.First->isOneOf(tok::kw_if, tok::kw_else) || IsLoop(Line);
     };
 
     const bool IsSplitBlock =
@@ -965,16 +971,12 @@ private:
           I + 2 != E && I[2]->First->isNot(tok::r_brace)) {
         return 0;
       }
-      if (!Style.AllowShortLoopsOnASingleLine &&
-          Line.First->isOneOf(tok::kw_while, tok::kw_do, tok::kw_for,
-                              TT_ForEachMacro) &&
+      if (!Style.AllowShortLoopsOnASingleLine && IsLoop(Line) &&
           !Style.BraceWrapping.AfterControlStatement &&
           I[1]->First->isNot(tok::r_brace)) {
         return 0;
       }
-      if (!Style.AllowShortLoopsOnASingleLine &&
-          Line.First->isOneOf(tok::kw_while, tok::kw_do, tok::kw_for,
-                              TT_ForEachMacro) &&
+      if (!Style.AllowShortLoopsOnASingleLine && IsLoop(Line) &&
           Style.BraceWrapping.AfterControlStatement ==
               FormatStyle::BWACS_Always &&
           I + 2 != E && I[2]->First->isNot(tok::r_brace)) {

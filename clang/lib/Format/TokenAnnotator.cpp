@@ -28,8 +28,8 @@ namespace {
 /// Returns \c true if the line starts with a token that can start a statement
 /// with an initializer.
 static bool startsWithInitStatement(const AnnotatedLine &Line) {
-  return Line.startsWith(tok::kw_for) || Line.startsWith(tok::kw_if) ||
-         Line.startsWith(tok::kw_switch);
+  return Line.startsWith(tok::kw_for) || Line.startsWithExpansionStatement() ||
+         Line.startsWith(tok::kw_if) || Line.startsWith(tok::kw_switch);
 }
 
 /// Returns \c true if the token can be used as an identifier in
