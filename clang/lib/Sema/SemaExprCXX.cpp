@@ -7079,13 +7079,6 @@ ExprResult Sema::ActOnStartCXXMemberReference(Scope *S, Expr *Base,
   if (Result.isInvalid()) return ExprError();
   Base = Result.get();
 
-  if (getLangOpts().CPlusPlus26 && Base->isTypeDependent()) {
-    Result = ResolveExpansionMemberBase(Base);
-    if (Result.isInvalid())
-      return ExprError();
-    Base = Result.get();
-  }
-
   QualType BaseType = Base->getType();
   MayBePseudoDestructor = false;
   if (BaseType->isDependentType()) {
@@ -7891,9 +7884,11 @@ ExprResult Sema::ActOnFinishFullExpr(Expr *FE, SourceLocation CC,
         return ExprError();
     }
 
-    FullExpr = CheckPlaceholderExpr(FullExpr.get());
-    if (FullExpr.isInvalid())
-      return ExprError();
+    if (FullExpr.get()->hasPlaceholderType()) {
+      FullExpr = CheckPlaceholderExpr(FullExpr.get());
+      if (FullExpr.isInvalid())
+        return ExprError();
+    }
 
     FullExpr = IgnoredValueConversions(FullExpr.get());
     if (FullExpr.isInvalid())

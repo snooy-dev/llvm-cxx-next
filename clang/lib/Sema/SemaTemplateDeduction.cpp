@@ -5453,7 +5453,8 @@ Sema::DeduceAutoType(TypeLoc Type, Expr *Init, QualType &Result,
   const AutoType *AT = Type.getType()->getContainedAutoType();
   assert(AT);
 
-  if (Init->getType()->isNonOverloadPlaceholderType() || AT->isDecltypeAuto()) {
+  if (Init->getType()->isNonOverloadPlaceholderType() || AT->isDecltypeAuto() ||
+      isUnresolvedExpansionVariable(Init)) {
     ExprResult NonPlaceholder = CheckPlaceholderExpr(Init);
     if (NonPlaceholder.isInvalid())
       return TemplateDeductionResult::AlreadyDiagnosed;

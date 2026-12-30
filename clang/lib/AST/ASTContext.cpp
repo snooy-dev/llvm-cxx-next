@@ -6875,8 +6875,20 @@ QualType ASTContext::getDecltypeType(Expr *E, QualType UnderlyingType) const {
   //   If an expression e involves a template parameter, decltype(e) denotes a
   //   unique dependent type. Two such decltype-specifiers refer to the same
   //   type only if their expressions are equivalent (14.5.6.1).
+
+  // C++26 [temp.type], [temp.dep.expr]: The name of an iterating expansion
+  // variable is value-dependent, but its type can already be known.
+  bool KnownElement = false;
+  if (E->isValueDependent() && !E->isTypeDependent() &&
+      !UnderlyingType.isNull() && !UnderlyingType->isDependentType()) {
+    if (auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParens()))
+      if (auto *Var = dyn_cast<VarDecl>(Ref->getDecl()))
+        KnownElement = Var->isCXXForRangeDecl() &&
+                       Var->getDeclContext()->isExpansionStmt();
+  }
+
   QualType CanonType;
-  if (!E->isInstantiationDependent()) {
+  if (!E->isInstantiationDependent() || KnownElement) {
     CanonType = getCanonicalType(UnderlyingType);
   } else if (!UnderlyingType.isNull()) {
     CanonType = getDecltypeType(E, QualType());

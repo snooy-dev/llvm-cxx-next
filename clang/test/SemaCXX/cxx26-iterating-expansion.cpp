@@ -63,6 +63,8 @@ static_assert(explicit_type<0>() == 3);
 
 namespace member_template {
 struct X {
+  constexpr X operator()() const { return {}; }
+  constexpr X operator[](int) const { return {}; }
   template <int N> constexpr int get() const { return N; }
 };
 struct R {
@@ -137,6 +139,34 @@ template <const R<2> &A> constexpr int through_pointer() {
   return n;
 }
 static_assert(through_pointer<pointer_range>() == 3);
+
+// The value of x is still dependent. Its type must be available before
+// building enclosing expressions, even if both operands refer to x.
+template <class T> constexpr T &identity(T &v) { return v; }
+template <const R<3> &A, const R<4> &B, const R<5> &C, const R<6> &D>
+constexpr int operands() {
+  int n = 0;
+  template for (auto x : A) { n += (true ? x : x).get<1>(); }
+  template for (auto x : B) { n += ((void)0, x).get<2>(); }
+  template for (auto x : C) { n += identity(x).get<3>(); }
+  template for (auto x : D) { n += static_cast<decltype(x) &>(x).get<4>(); }
+  return n;
+}
+static constexpr R<3> a{};
+static constexpr R<4> b{};
+static constexpr R<5> c{};
+static constexpr R<6> d{};
+static_assert(operands<a, b, c, d>() == 10);
+
+template <const R<7> &A, const R<8> &B> constexpr int postfix() {
+  int n = 0;
+  template for (auto x : A) { n += x().get<1>(); }
+  template for (auto x : B) { n += x[0].get<2>(); }
+  return n;
+}
+static constexpr R<7> callable{};
+static constexpr R<8> indexable{};
+static_assert(postfix<callable, indexable>() == 3);
 
 template <auto &A> constexpr int indirect() {
   int n = 0;

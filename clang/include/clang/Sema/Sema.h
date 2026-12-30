@@ -16146,7 +16146,17 @@ public:
       Stmt *Expansion, Stmt *Body,
       std::optional<uint64_t> NumInstantiations = std::nullopt);
 
-  ExprResult ResolveExpansionMemberBase(Expr *Base);
+  /// An iterating variable can still need return type deduction on its first
+  /// use as a typed operand. Discarded references need no such deduction.
+  bool isUnresolvedExpansionVariable(Expr *E) const {
+    if (!getLangOpts().CPlusPlus26 || !E->isTypeDependent())
+      return false;
+    auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParens());
+    auto *Var = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+    return Var && Var->isCXXForRangeDecl() &&
+           Var->getDeclContext()->isExpansionStmt();
+  }
+  ExprResult ResolveExpansionVariable(Expr *E);
 
   StmtResult BuildCXXEnumeratingExpansionStmtPattern(Decl *ESD, Stmt *Init,
                                                      Stmt *ExpansionVar,

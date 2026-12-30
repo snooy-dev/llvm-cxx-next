@@ -66,6 +66,7 @@ constexpr int indirect_members() {
   template for (auto x : A) {
     auto &v = x;
     n += v.get<3>();
+    n += static_cast<decltype(x) &>(x).get<2>();
   }
   template for (auto x : B) { n += (&x)->get<4>(); }
   return n;
@@ -82,5 +83,5 @@ static_assert(expanded() == 12);
 static_assert(delayed<3>() == 312);
 static_assert(members<elements>() == 7);
 static_assert(typed_members<typed>() == 3);
-static_assert(indirect_members<alias_range, pointer_range>() == 7);
+static_assert(indirect_members<alias_range, pointer_range>() == 9);
 #endif

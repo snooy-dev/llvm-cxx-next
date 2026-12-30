@@ -373,12 +373,12 @@ static bool TryDeduceExpansionVariableType(Sema &S,
   return true;
 }
 
-// [temp.dep.expr], [dcl.spec.auto]: Member lookup needs the element type
+// [temp.dep.expr], [dcl.spec.auto]: An operand can need the element type
 // even when the distance is unknown or zero. Only now instantiate operators
 // whose return types could not be determined from their declarations.
-ExprResult Sema::ResolveExpansionMemberBase(Expr *Base) {
+ExprResult Sema::ResolveExpansionVariable(Expr *Base) {
   if (auto *Paren = dyn_cast<ParenExpr>(Base)) {
-    ExprResult Sub = ResolveExpansionMemberBase(Paren->getSubExpr());
+    ExprResult Sub = ResolveExpansionVariable(Paren->getSubExpr());
     if (Sub.isInvalid())
       return ExprError();
     if (Sub.get() == Paren->getSubExpr())
@@ -387,14 +387,18 @@ ExprResult Sema::ResolveExpansionMemberBase(Expr *Base) {
   }
 
   auto *Ref = dyn_cast<DeclRefExpr>(Base);
-  auto *Var = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
-  if (!Var || !Var->isCXXForRangeDecl())
+  if (!Ref)
     return Base;
-  auto *ESD = dyn_cast<CXXExpansionStmtDecl>(Var->getDeclContext());
-  auto *Pattern = ESD ? ESD->getExpansionPattern() : nullptr;
+  auto *Var = cast<VarDecl>(Ref->getDecl());
+  auto *ESD = cast<CXXExpansionStmtDecl>(Var->getDeclContext());
+  auto *Pattern = ESD->getExpansionPattern();
   if (!Pattern || !Pattern->isIterating() ||
       Pattern->getExpansionVariable() != Var ||
-      !Var->getType()->getContainedAutoType() ||
+      !Var->getType()->getContainedAutoType())
+    return Base;
+
+  // Another operand of the same expression may already have deduced the type.
+  if (Var->getType()->isDependentType() &&
       !TryDeduceExpansionVariableType(*this, Pattern,
                                       /*AllowReturnTypeDeduction=*/true))
     return Base;
@@ -436,7 +440,8 @@ StmtResult Sema::ActOnCXXExpansionStmtPattern(
                                                    ColonLoc, RParenLoc);
   }
 
-  if (ExpansionInitializer->hasPlaceholderType()) {
+  if (ExpansionInitializer->hasPlaceholderType() ||
+      isUnresolvedExpansionVariable(ExpansionInitializer)) {
     ExprResult R = CheckPlaceholderExpr(ExpansionInitializer);
     if (R.isInvalid())
       return StmtError();
@@ -457,7 +462,7 @@ StmtResult Sema::ActOnCXXExpansionStmtPattern(
     return Result;
 
   // Avoid instantiating an operator body for a possibly empty range unless
-  // member lookup needs the type. Pointer elements need no such lookup.
+  // an operand needs the type. Pointer elements need no such lookup.
   if (!Pattern->getBeginVar()->getType()->isPointerType() &&
       !ExpansionInitializer->isValueDependent()) {
     ContextRAII Ctx(*this, CurContext->getParent(), /*NewThis=*/false);
