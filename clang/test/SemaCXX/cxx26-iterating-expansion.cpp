@@ -201,13 +201,17 @@ constexpr int unevaluated() {
   template for (auto x : C) {
     decltype(identity(*&x)) v = x;
     n += v.get<4>();
+    // Value dependence also propagates through an ordinary reference.
+    auto &alias = v;
+    decltype(&alias) p = &alias;
+    n += p->get<1>();
   }
   return n;
 }
 static constexpr R<9> address{};
 static constexpr R<10> dereference{};
 static constexpr R<11> nested{};
-static_assert(unevaluated<address, dereference, nested>() == 10);
+static_assert(unevaluated<address, dereference, nested>() == 11);
 
 template <const R<12> &A, const R<13> &B> constexpr int captures() {
   int n = 0;
