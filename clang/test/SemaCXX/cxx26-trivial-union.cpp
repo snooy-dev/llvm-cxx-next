@@ -13,6 +13,13 @@ static_assert(__is_trivially_constructible(U) == Cxx26);
 static_assert(__is_destructible(V) == Cxx26);
 static_assert(__is_trivially_destructible(V) == Cxx26);
 static_assert(__is_trivially_copyable(V) == Cxx26);
+union V2 {
+  Y y;
+  V2() = delete;
+};
+static_assert(!__is_destructible(V2));
+static_assert(!__is_trivially_copyable(V2));
+
 void use() {
   U u; // pre26-error {{call to implicitly-deleted default constructor of 'U'}}
   V v; // pre26-error {{attempt to use a deleted function}}
@@ -74,6 +81,7 @@ static_assert(__is_destructible(Ambiguous) != Cxx26);
 static_assert(__is_destructible(DeletedCtor) != Cxx26);
 static_assert(__is_destructible(Provided) != Cxx26);
 static_assert(__is_destructible(Initialized) != Cxx26);
+static_assert(__is_trivially_copyable(Initialized) != Cxx26);
 void anonymous() {
   union { int i = 0; };
   i = 42;
@@ -115,6 +123,11 @@ Storage<Deleted> empty;
 union NonTrivial {
   Y y{}; // cxx26-note {{variant field 'y' has a default member initializer and a non-trivial destructor}}
 };
+static_assert(!__is_destructible(NonTrivial));
+static_assert(!__is_trivially_copyable(NonTrivial));
+// Unlike __is_trivially_destructible, this checks triviality even if deleted.
+static_assert(__has_trivial_destructor(NonTrivial)); // cxx26-warning {{builtin __has_trivial_destructor is deprecated}}
+static_assert(__has_trivial_destructor(V2)); // cxx26-warning {{builtin __has_trivial_destructor is deprecated}}
 NonTrivial n; // cxx26-error {{attempt to use a deleted function}}
 
 struct Inaccessible {
