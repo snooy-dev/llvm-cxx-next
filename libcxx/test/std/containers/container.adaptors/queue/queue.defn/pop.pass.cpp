@@ -8,22 +8,28 @@
 
 // <queue>
 
-// void pop();
+// void pop(); // constexpr since C++26
 
 #include <queue>
+#include <list>
 #include <cassert>
+#include <memory>
 
 #include "test_macros.h"
 
-int main(int, char**) {
-  std::queue<int> q;
+template <class Adaptor>
+TEST_CONSTEXPR_CXX26 bool test() {
+  Adaptor q;
+  assert(q.empty());
   assert(q.size() == 0);
-  q.push(1);
+  const int first = 1;
+  q.push(first);
   q.push(2);
   q.push(3);
-  assert(q.size() == 3);
-  assert(q.front() == 1);
-  assert(q.back() == 3);
+  const Adaptor& c = q;
+  assert(c.size() == 3);
+  assert(c.front() == 1);
+  assert(c.back() == 3);
   q.pop();
   assert(q.size() == 2);
   assert(q.front() == 2);
@@ -34,6 +40,20 @@ int main(int, char**) {
   assert(q.back() == 3);
   q.pop();
   assert(q.size() == 0);
+  assert(q.empty());
+#if TEST_STD_VER >= 17
+  int& value = q.emplace(4);
+  assert(value == 4);
+#endif
+  return true;
+}
 
+int main(int, char**) {
+  assert(test<std::queue<int> >());
+#if TEST_STD_VER >= 26
+  static_assert(std::queue<int>(std::allocator<int>()).empty());
+  static_assert(test<std::queue<int>>());
+  static_assert(test<std::queue<int, std::list<int>>>());
+#endif
   return 0;
 }

@@ -10,6 +10,8 @@
 #define LLVM_CLANG_TOOLS_EXTRA_CLANG_TIDY_READABILITY_IMPLICITBOOLCONVERSIONCHECK_H
 
 #include "../ClangTidyCheck.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 
 namespace clang::tidy::readability {
 
@@ -26,13 +28,29 @@ public:
   void storeOptions(ClangTidyOptions::OptionMap &Opts) override;
   void registerMatchers(ast_matchers::MatchFinder *Finder) override;
   void check(const ast_matchers::MatchFinder::MatchResult &Result) override;
+  void onEndOfTranslationUnit() override;
 
 private:
-  void handleCastToBool(const ImplicitCastExpr *CastExpression,
-                        const Stmt *ParentStatement, ASTContext &Context);
-  void handleCastFromBool(const ImplicitCastExpr *Cast,
-                          const ImplicitCastExpr *NextImplicitCast,
-                          ASTContext &Context);
+  struct ExpansionConversion {
+    const CXXExpansionStmtDecl *Expansion;
+    const ImplicitCastExpr *Cast;
+    const Stmt *Parent;
+    QualType OtherType;
+    unsigned Count = 0;
+    bool Consistent = true;
+    bool MixedDirections = false;
+    bool CanFix = true;
+    SmallVector<FixItHint, 2> Fixes = {};
+  };
+  llvm::DenseMap<SourceLocation, ExpansionConversion> ExpansionConversions;
+
+  bool shouldIgnoreCastToBool(const ImplicitCastExpr *Cast,
+                              ASTContext &Context) const;
+  SmallVector<FixItHint, 2> getFixes(const ImplicitCastExpr *Cast,
+                                     const Stmt *Parent, QualType OtherType,
+                                     ASTContext &Context) const;
+  void diagnose(SourceLocation Loc, bool ToBool, QualType OtherType,
+                ArrayRef<FixItHint> Fixes);
 
   const bool AllowIntegerConditions;
   const bool AllowPointerConditions;
