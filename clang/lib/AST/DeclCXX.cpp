@@ -625,9 +625,11 @@ bool CXXRecordDecl::isTriviallyCopyable() const {
   //   -- has a trivial destructor.
   if (!hasTrivialDestructor()) return false;
 
-  // C++26 [class.prop]p1.3 requires a non-deleted destructor. A union's
-  // defaulted destructor can be trivial even when deleted by [class.dtor]p7.2.
-  if (isUnion() && getLangOpts().CPlusPlus26 && hasDeletedDestructor())
+  // C++26 [class.prop]p1.3 requires a non-deleted destructor. Both a union
+  // and its enclosing class can have trivial but deleted destructors under
+  // [class.dtor]p7.
+  if (getLangOpts().CPlusPlus26 && !hasSimpleDestructor() &&
+      hasDeletedDestructor())
     return false;
 
   return true;
