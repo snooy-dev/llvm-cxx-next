@@ -59,10 +59,37 @@ constexpr void test_sizes() {
   }
 }
 
+template <class... Args>
+constexpr void test_after_shrink(Args... args) {
+  using V                           = std::inplace_vector<int, 2>;
+  std::initializer_list<int> values = {args...};
+  V a{3, 4}, b{3, 4};
+  a = {args...};
+  b = values;
+
+  auto check = [values](const V& v) {
+    assert(v.size() == values.size());
+    for (std::size_t i = 0; i < v.size(); ++i)
+      assert(v[i] == values.begin()[i]);
+  };
+  V copy(a);
+  check(copy);
+  V dst;
+  dst = a;
+  check(dst);
+  V moved(std::move(a));
+  check(moved);
+  V move_dst{3, 4};
+  move_dst = std::move(b);
+  check(move_dst);
+}
+
 constexpr bool test() {
   test_sizes<0>();
   test_sizes<1>();
   test_sizes<4>();
+  test_after_shrink(5);
+  test_after_shrink();
   std::inplace_vector<int, 4> a, b;
   assert(&(a = b = {2, 7}) == &a);
   assert(a.size() == 2 && a[0] == 2 && a[1] == 7);

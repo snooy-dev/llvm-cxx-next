@@ -372,10 +372,18 @@ public:
 
   constexpr void pop_back() noexcept {
     _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::pop_back called on an empty vector");
-    if constexpr (_Cap != 0)
-      std::destroy_at(data() + --this->__size_);
-    else
+    if constexpr (_Cap != 0) {
+      pointer __p = data() + --this->__size_;
+      std::destroy_at(__p);
+      // Defaulted copies and moves of the union read the entire active array
+      // during constant evaluation. Keep unused scalar slots value-initialized.
+      if consteval {
+        if constexpr (is_scalar_v<_Tp>)
+          std::construct_at(__p);
+      }
+    } else {
       std::unreachable();
+    }
   }
 
   template <class... _Args>
