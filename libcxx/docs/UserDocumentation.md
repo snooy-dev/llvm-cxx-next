@@ -66,6 +66,15 @@ when `-fexperimental-library` is passed:
   element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
   checked, fallible and unchecked insertion at the back, `pop_back`, `erase` and `clear`.
   The fallible operations return `std::optional<T&>`.
+  Positional `emplace(p, args...)`, `insert(p, value)` and `insert(p, n, value)`
+  insert before `p` and return a mutable iterator to the first inserted
+  element. A zero count returns the original position without changes.
+  Emplacement arguments and lvalue copies may refer to elements of the
+  vector. These overloads do not require a separate swap operation.
+  Insufficient capacity throws `std::bad_alloc` without changing the vector.
+  If element copy or move construction or assignment throws, the prefix
+  before `p` is preserved, but the size and suffix can change. Other
+  exceptions have no effects on the vector.
   The members `erase(position)` and `erase(first, last)` require a
   Cpp17MoveAssignable element type. They return a mutable iterator to the
   next surviving element or the new `end()`. An empty range leaves the
@@ -152,7 +161,8 @@ when `-fexperimental-library` is passed:
   `resize(n)` fail to compile even for a count of zero. These calls require
   [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
   With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
-  Positional insertion, comparisons and swap are pending.
+  Iterator-pair, range and initializer-list insertion, comparisons and swap
+  are pending.
   The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
