@@ -362,7 +362,9 @@ public:
     // The arguments can refer to a subobject of an element about to be moved.
     _Tp __tmp(std::forward<_Args>(__args)...);
     iterator __pos = begin() + (__position - cbegin());
-    __move_tail(__pos, end(), 1);
+    iterator __old_end = end();
+    unchecked_emplace_back(std::move(back()));
+    std::move_backward(__pos, __old_end - 1, __old_end);
     *__pos = std::move(__tmp);
     return __pos;
   }
@@ -386,13 +388,26 @@ public:
     const _Tp __tmp(__x);
     iterator __old_end = end();
     size_type __suffix = static_cast<size_type>(__old_end - __pos);
+    auto __guard       = std::__make_exception_guard([this, __old_size = size()] {
+      while (size() > __old_size)
+        pop_back();
+    });
+
     // Construct the part of the inserted range beyond the old end first.
     if (__n > __suffix) {
       for (size_type __i = __suffix; __i < __n; ++__i)
         unchecked_emplace_back(__tmp);
       __n = __suffix;
     }
-    __move_tail(__pos, __old_end, __n);
+    // A constructor template or a default argument can throw without
+    // invoking a copy or move constructor. Keep the original suffix intact
+    // until all potentially throwing construction has finished.
+    iterator __middle = __old_end - __n;
+    for (iterator __it = __middle; __it != __old_end; ++__it)
+      unchecked_emplace_back(std::move_if_noexcept(*__it));
+    __guard.__complete();
+
+    std::move_backward(__pos, __middle, __old_end);
     for (size_type __i = 0; __i < __n; ++__i)
       __pos[__i] = __tmp;
     return __pos;
@@ -504,15 +519,6 @@ public:
   }
 
 private:
-  // Move the last __n elements into uninitialized storage, then shift the
-  // rest by assignment. Neither operation requires the elements to be swappable.
-  constexpr void __move_tail(iterator __pos, iterator __old_end, size_type __n) {
-    iterator __middle = __old_end - __n;
-    for (iterator __it = __middle; __it != __old_end; ++__it)
-      unchecked_emplace_back(std::move(*__it));
-    std::move_backward(__pos, __middle, __old_end);
-  }
-
   template <class _InputIterator, class _Sentinel>
   constexpr void __assign(_InputIterator& __first, _Sentinel& __last) {
     size_type __i = 0;

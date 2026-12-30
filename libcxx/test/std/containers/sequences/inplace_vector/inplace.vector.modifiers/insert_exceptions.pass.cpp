@@ -131,7 +131,73 @@ void test_capacity() {
   }
 }
 
+struct ConstructorTemplate {
+  static inline int left;
+  int value;
+
+  explicit ConstructorTemplate(int v) : value(v) {}
+  ConstructorTemplate(const ConstructorTemplate&) = default;
+  template <class = void>
+  ConstructorTemplate(ConstructorTemplate&& x) {
+    if (--left == 0)
+      throw 42;
+    value = std::exchange(x.value, -1);
+  }
+  ConstructorTemplate& operator=(const ConstructorTemplate&) = default;
+  ConstructorTemplate& operator=(ConstructorTemplate&&)      = default;
+};
+
+struct DefaultArgument {
+  static inline int left;
+  int value;
+
+  static int argument() {
+    if (--left == 0)
+      throw 42;
+    return 0;
+  }
+  explicit DefaultArgument(int v) : value(v) {}
+  DefaultArgument(const DefaultArgument& x, int = argument()) noexcept : value(x.value) {}
+  DefaultArgument(DefaultArgument&& x) : value(std::exchange(x.value, -1)) {}
+  DefaultArgument& operator=(const DefaultArgument&) = default;
+  DefaultArgument& operator=(DefaultArgument&&)      = default;
+};
+
+// [inplace.vector.modifiers] Neither exception comes from a special member.
+// An implementation can avoid the throwing operation altogether.
+template <class T>
+void test_no_effects(int size, int count) {
+  for (int fail = 0; fail <= count + 1; ++fail) {
+    std::inplace_vector<T, 6> v;
+    for (int i = 0; i < size; ++i)
+      v.emplace_back(11 + i);
+    T::left = fail;
+    try {
+      auto it = v.insert(v.cbegin(), count, T(22));
+      assert(it == v.begin() && static_cast<int>(v.size()) == size + count);
+      for (int i = 0; i < count; ++i)
+        assert(v[i].value == 22);
+      for (int i = 0; i < size; ++i)
+        assert(v[count + i].value == 11 + i);
+    } catch (int e) {
+      assert(fail != 0 && e == 42);
+      assert(static_cast<int>(v.size()) == size);
+      for (int i = 0; i < size; ++i)
+        assert(v[i].value == 11 + i);
+    }
+    v.clear();
+    v.emplace_back(7);
+    assert(v.size() == 1 && v.front().value == 7);
+  }
+}
+
 int main(int, char**) {
+  test_no_effects<ConstructorTemplate>(2, 2);
+  test_no_effects<ConstructorTemplate>(1, 3);
+  test_no_effects<ConstructorTemplate>(3, 2);
+  test_no_effects<DefaultArgument>(1, 3);
+  test_no_effects<DefaultArgument>(3, 2);
+
   for (std::size_t pos = 0; pos <= 4; ++pos) {
     test_failures(pos, [](auto& v, auto p, auto&) { v.emplace(p, 7); });
     test_failures(pos, [](auto& v, auto p, auto&) { v.insert(p, v.back()); });
