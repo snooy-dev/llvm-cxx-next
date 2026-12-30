@@ -96,6 +96,11 @@ when `-fexperimental-library` is passed:
   must hold. Assignment invalidates references, pointers and iterators to the
   old elements. Runtime overflow throws `std::bad_alloc`. An exception can
   leave the vector partially updated and the input partially consumed.
+  `assign(n, value)` replaces the contents with `n` copies of an external value.
+  The value must not refer to an element of the vector. The element type must
+  be Cpp17CopyInsertable and Cpp17CopyAssignable. The operation invalidates
+  references, pointers and iterators to the old elements. Counts above capacity
+  throw `std::bad_alloc`. If a copy throws, earlier assignments can persist.
   For nonzero capacity, the experimental implementation requires a
   cv-unqualified element type. The vector itself supports only trivial copy
   and move operations. A nontrivial move is rejected even when copying is trivial.
