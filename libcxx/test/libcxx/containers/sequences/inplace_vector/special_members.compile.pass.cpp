@@ -29,7 +29,8 @@ struct NontrivialMoveAssignment {
 using V = std::inplace_vector<NontrivialMove, 1>;
 static_assert(std::is_trivially_copy_constructible_v<V>);
 static_assert(std::is_trivially_copy_assignable_v<V>);
-static_assert(!std::is_move_constructible_v<V>);
+static_assert(std::is_move_constructible_v<V>);
+static_assert(!std::is_trivially_move_constructible_v<V>);
 static_assert(std::is_move_assignable_v<V>);
 static_assert(!std::is_trivially_move_assignable_v<V>);
 static_assert(!std::is_nothrow_move_constructible_v<V>);
@@ -37,6 +38,7 @@ static_assert(!std::is_nothrow_move_assignable_v<V>);
 
 using A = std::inplace_vector<NontrivialMoveAssignment, 1>;
 static_assert(std::is_trivially_move_constructible_v<A>);
+static_assert(std::is_nothrow_move_constructible_v<A>);
 static_assert(std::is_trivially_copy_assignable_v<A>);
 static_assert(std::is_move_assignable_v<A>);
 static_assert(!std::is_trivially_move_assignable_v<A>);
@@ -54,6 +56,14 @@ struct ThrowingMoveConstruction {
 };
 static_assert(!std::is_nothrow_move_assignable_v<std::inplace_vector<ThrowingMoveConstruction, 1>>);
 
+struct TrivialMoveConstruction {
+  TrivialMoveConstruction(TrivialMoveConstruction&&) noexcept(false) = default;
+};
+using TrivialCtor = std::inplace_vector<TrivialMoveConstruction, 1>;
+static_assert(std::is_trivially_move_constructible_v<TrivialCtor>);
+static_assert(std::is_nothrow_move_constructible_v<TrivialCtor> ==
+              std::is_nothrow_move_constructible_v<TrivialMoveConstruction>);
+
 struct TrivialMove {
   TrivialMove(TrivialMove&&)                            = default;
   TrivialMove& operator=(TrivialMove&&) noexcept(false) = default;
@@ -69,7 +79,9 @@ struct NontrivialCopy {
   NontrivialCopy& operator=(NontrivialCopy&&)      = default;
 };
 using C = std::inplace_vector<NontrivialCopy, 1>;
-static_assert(!std::is_copy_constructible_v<C>);
+static_assert(std::is_copy_constructible_v<C>);
+static_assert(!std::is_trivially_copy_constructible_v<C>);
+static_assert(std::is_trivially_move_constructible_v<C>);
 static_assert(std::is_copy_assignable_v<C>);
 static_assert(!std::is_trivially_copy_assignable_v<C>);
 static_assert(std::is_trivially_move_assignable_v<C>);
@@ -82,6 +94,8 @@ struct DeletedMove {
   DeletedMove& operator=(DeletedMove&&)      = delete;
 };
 using D = std::inplace_vector<DeletedMove, 1>;
+static_assert(std::is_trivially_copy_constructible_v<D>);
+static_assert(!std::is_move_constructible_v<D>);
 static_assert(std::is_trivially_copy_assignable_v<D>);
 static_assert(!std::is_move_assignable_v<D>);
 
@@ -93,6 +107,11 @@ struct NotAssignable {
   NotAssignable(const NotAssignable&)            = default;
   NotAssignable& operator=(const NotAssignable&) = delete;
 };
+static_assert(!std::is_copy_constructible_v<std::inplace_vector<NotConstructible, 1>>);
+static_assert(!std::is_move_constructible_v<std::inplace_vector<NotConstructible, 1>>);
+static_assert(std::is_trivially_copy_constructible_v<std::inplace_vector<NotConstructible, 0>>);
+static_assert(std::is_trivially_move_constructible_v<std::inplace_vector<NotConstructible, 0>>);
+static_assert(std::is_nothrow_move_constructible_v<std::inplace_vector<NotConstructible, 0>>);
 static_assert(!std::is_copy_assignable_v<std::inplace_vector<NotConstructible, 1>>);
 static_assert(!std::is_move_assignable_v<std::inplace_vector<NotConstructible, 1>>);
 static_assert(!std::is_copy_assignable_v<std::inplace_vector<NotAssignable, 1>>);

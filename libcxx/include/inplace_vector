@@ -123,6 +123,7 @@ struct __inplace_vector_storage<_Tp, 0> {
 
 template <class _Tp, size_t _Cap>
 class inplace_vector : private __inplace_vector_storage<_Tp, _Cap> {
+  static constexpr bool __nothrow_move_construct = _Cap == 0 || is_nothrow_move_constructible_v<_Tp>;
   static constexpr bool __nothrow_move_assign =
       _Cap == 0 || (is_nothrow_move_assignable_v<_Tp> && is_nothrow_move_constructible_v<_Tp>);
 
@@ -171,10 +172,19 @@ public:
   constexpr inplace_vector(const inplace_vector&)
     requires(_Cap == 0 || is_trivially_copy_constructible_v<_Tp>)
   = default;
-  constexpr inplace_vector(inplace_vector&&)
+  constexpr inplace_vector(const inplace_vector& __other) : inplace_vector(__other.begin(), __other.end()) {}
+  inplace_vector(const inplace_vector&)
+    requires(_Cap != 0 && !is_copy_constructible_v<_Tp>)
+  = delete;
+
+  constexpr inplace_vector(inplace_vector&&) noexcept(__nothrow_move_construct)
     requires(_Cap == 0 || is_trivially_move_constructible_v<_Tp>)
   = default;
-  inplace_vector(inplace_vector&&) = delete;
+  constexpr inplace_vector(inplace_vector&& __other) noexcept(__nothrow_move_construct)
+      : inplace_vector(std::make_move_iterator(__other.begin()), std::make_move_iterator(__other.end())) {}
+  inplace_vector(inplace_vector&&)
+    requires(_Cap != 0 && !is_move_constructible_v<_Tp>)
+  = delete;
 
   constexpr inplace_vector(initializer_list<_Tp> __il) : inplace_vector() {
     reserve(__il.size());
