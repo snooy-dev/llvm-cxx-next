@@ -181,6 +181,8 @@ struct A {
 
 namespace cwg1460 { // cwg1460: 3.5
 #if __cplusplus >= 201103L
+  // In C++26, provide destructors for unions with non-trivial default
+  // constructors so the constant expressions still test initialization.
   namespace DRExample {
     union A {
       union {};
@@ -188,6 +190,9 @@ namespace cwg1460 { // cwg1460: 3.5
       union {};
       // since-cxx11-error@-1 {{declaration does not declare anything}}
       constexpr A() {}
+#if __cplusplus > 202302L
+      constexpr ~A() {}
+#endif
     };
     constexpr A a = A();
 
@@ -215,7 +220,12 @@ namespace cwg1460 { // cwg1460: 3.5
 
   union A {};
   union B { int n; }; // #cwg1460-B
-  union C { int n = 0; };
+  union C {
+    int n = 0;
+#if __cplusplus > 202302L
+    constexpr ~C() {}
+#endif
+  };
   struct D { union {}; };
   // since-cxx11-error@-1 {{declaration does not declare anything}}
   struct E { union { int n; }; }; // #cwg1460-E
@@ -337,6 +347,9 @@ namespace cwg1460 { // cwg1460: 3.5
       constexpr B(char) : b(4) {}
       constexpr B(int) : c(3) {}
       constexpr B(const char*) {}
+#if __cplusplus > 202302L
+      constexpr ~B() {}
+#endif
     };
     static_assert(B().a == 1, "");
     static_assert(B().b == 2, "");

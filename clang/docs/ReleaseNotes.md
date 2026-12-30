@@ -357,6 +357,16 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 
 #### C++2c Feature Support
 
+- Clang implements the default constructor and destructor rules for trivial
+  unions in [P3074R7](https://wg21.link/P3074R7) in C++26 mode. A variant
+  member with a non-trivial constructor or destructor no longer prevents a
+  union from serving as uninitialized storage. A union's defaulted destructor
+  is deleted if default-initialization fails to select a non-deleted trivial
+  constructor. This affects even unions such as `union U { int i = 0; };`.
+  The proposed resolution of [CWG3189](https://wg21.link/cwg3189) would
+  change this rule. Clang does not define `__cpp_trivial_union` yet because
+  the [P3726R2](https://wg21.link/P3726R2) lifetime changes are incomplete.
+
 - `#embed` ([P1967R14](https://wg21.link/P1967R14)) is no longer diagnosed as
   an extension in C++26 mode. In earlier C++ language modes, the directive is
   now diagnosed as a C++26 extension under `-Wc++26-extensions` (previously it

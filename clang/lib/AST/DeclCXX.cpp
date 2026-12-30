@@ -1242,7 +1242,8 @@ void CXXRecordDecl::addedMember(Decl *D) {
             data().DefaultedCopyAssignmentIsDeleted = true;
           if (FieldRec->hasNonTrivialMoveAssignment())
             data().DefaultedMoveAssignmentIsDeleted = true;
-          if (FieldRec->hasNonTrivialDestructor()) {
+          if (!getLangOpts().CPlusPlus26 &&
+              FieldRec->hasNonTrivialDestructor()) {
             data().DefaultedDestructorIsDeleted = true;
             // C++20 [dcl.constexpr]p5:
             //   The definition of a constexpr destructor whose function-body is
@@ -1271,7 +1272,11 @@ void CXXRecordDecl::addedMember(Decl *D) {
         //    -- for all the non-static data members of its class that are of
         //       class type (or array thereof), each such class has a trivial
         //       default constructor.
-        if (!FieldRec->hasTrivialDefaultConstructor())
+        // C++26 [class.default.ctor]p3.4, [class.dtor]p8.3: variant members
+        // do not affect the triviality of either special member. A default
+        // member initializer still makes the default constructor non-trivial.
+        bool IgnoreVariant = isUnion() && getLangOpts().CPlusPlus26;
+        if (!IgnoreVariant && !FieldRec->hasTrivialDefaultConstructor())
           data().HasTrivialSpecialMembers &= ~SMF_DefaultConstructor;
 
         // C++0x [class.copy]p13:
@@ -1309,14 +1314,16 @@ void CXXRecordDecl::addedMember(Decl *D) {
         if (!FieldRec->hasTrivialMoveAssignment())
           data().HasTrivialSpecialMembers &= ~SMF_MoveAssignment;
 
-        if (!FieldRec->hasTrivialDestructor())
-          data().HasTrivialSpecialMembers &= ~SMF_Destructor;
-        if (!FieldRec->hasTrivialDestructorForCall())
-          data().HasTrivialSpecialMembersForCall &= ~SMF_Destructor;
-        if (!FieldRec->hasIrrelevantDestructor())
-          data().HasIrrelevantDestructor = false;
-        if (FieldRec->isAnyDestructorNoReturn())
-          data().IsAnyDestructorNoReturn = true;
+        if (!IgnoreVariant) {
+          if (!FieldRec->hasTrivialDestructor())
+            data().HasTrivialSpecialMembers &= ~SMF_Destructor;
+          if (!FieldRec->hasTrivialDestructorForCall())
+            data().HasTrivialSpecialMembersForCall &= ~SMF_Destructor;
+          if (!FieldRec->hasIrrelevantDestructor())
+            data().HasIrrelevantDestructor = false;
+          if (FieldRec->isAnyDestructorNoReturn())
+            data().IsAnyDestructorNoReturn = true;
+        }
         if (FieldRec->hasObjectMember())
           setHasObjectMember(true);
         if (FieldRec->hasVolatileMember())
