@@ -61,6 +61,46 @@ template <int> constexpr int explicit_type() {
 }
 static_assert(explicit_type<0>() == 3);
 
+namespace member_template {
+struct X {
+  template <int N> constexpr int get() const { return N; }
+};
+struct R {
+  X a[1]{};
+  constexpr auto begin() const { return a; }
+  constexpr auto end() const { return a + 1; }
+};
+static constexpr R r{};
+
+constexpr int sum() {
+  int n = 0;
+  template for (auto x : r) { n += x.get<3>(); }
+  return n;
+}
+static_assert(sum() == 3);
+
+template <int N> constexpr int known() {
+  int n = 0;
+  template for (auto &&x : r) { n += x.get<N>(); }
+  template for (const auto &x : r) { n += x.get<N>(); }
+  return n;
+}
+static_assert(known<4>() == 8);
+
+template <auto &A> constexpr int dependent() {
+  int n = 0;
+  template for (auto x : A) { n += x.template get<5>(); }
+  return n;
+}
+static_assert(dependent<r>() == 5);
+
+template <auto &A> void missing_template() {
+  template for (auto x : A) {
+    x.get<3>(); // expected-error {{missing 'template' keyword prior to dependent template name 'get'}}
+  }
+}
+} // namespace member_template
+
 namespace forward_only {
 struct It {
   int n;

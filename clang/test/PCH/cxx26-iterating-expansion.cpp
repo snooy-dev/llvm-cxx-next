@@ -27,7 +27,24 @@ template <int N> constexpr int delayed() {
   }
   return n;
 }
+struct Element {
+  template <int N> constexpr int get() const { return N; }
+};
+struct Elements {
+  Element data[1]{};
+  constexpr auto begin() const { return data; }
+  constexpr auto end() const { return data + 1; }
+};
+static constexpr Elements elements{};
+
+template <auto &R> constexpr int members() {
+  int n = 0;
+  template for (auto x : elements) { n += x.get<3>(); }
+  template for (auto x : R) { n += x.template get<4>(); }
+  return n;
+}
 #else
 static_assert(expanded() == 12);
 static_assert(delayed<3>() == 312);
+static_assert(members<elements>() == 7);
 #endif
