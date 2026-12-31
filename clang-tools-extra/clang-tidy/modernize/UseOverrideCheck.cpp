@@ -12,6 +12,7 @@
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/Preprocessor.h"
+#include "llvm/ADT/SmallPtrSet.h"
 
 using namespace clang::ast_matchers;
 
@@ -104,12 +105,61 @@ static ArrayRef<Token> consumeGroup(ArrayRef<Token> &Tokens,
   return {};
 }
 
+namespace {
+struct MacroInvocation {
+  const MacroInfo &Macro;
+  ArrayRef<Token> Args;
+};
+} // namespace
+
+static bool hasSafeAttributeArgs(const MacroInvocation &Owner,
+                                 ArrayRef<Token> Args, SourceLocation Loc,
+                                 Preprocessor &PP) {
+  // A subscript in an inner call such as TYPE(flags[X]) can forward X.
+  bool Forwards = false;
+  for (const Token &Tok : Args) {
+    if (Tok.is(tok::hashhash))
+      return false;
+    Forwards |= Owner.Macro.getParameterNum(Tok.getIdentifierInfo()) >= 0;
+  }
+  if (!Forwards)
+    return true;
+
+  // [cpp.subst] expands arguments before the inner call is parsed. Even a
+  // replacement list with as many ')' as '(' can close that call early.
+  llvm::SmallPtrSet<const MacroInfo *, 8> Seen;
+  SmallVector<ArrayRef<Token>, 8> Worklist = {Owner.Args};
+  while (!Worklist.empty()) {
+    unsigned Depth = 0;
+    for (const Token &Tok : Worklist.pop_back_val()) {
+      if (Tok.is(tok::l_paren))
+        ++Depth;
+      else if (Tok.is(tok::r_paren)) {
+        if (!Depth)
+          return false;
+        --Depth;
+      } else if (Tok.is(tok::hashhash)) {
+        // Pasting can name a macro that is absent from the replacement list.
+        return false;
+      } else if (const IdentifierInfo *II = Tok.getIdentifierInfo()) {
+        const MacroInfo *MI =
+            PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
+        if (MI && Seen.insert(MI).second)
+          Worklist.push_back(MI->tokens());
+      }
+    }
+    if (Depth)
+      return false;
+  }
+  return true;
+}
+
 // TypeLoc can end before the function type attributes in [dcl.fct].
 // They precede 'override', unlike GNU attributes and the deleted body.
 static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
                                      SourceLocation Loc, Preprocessor &PP,
                                      SmallVectorImpl<const MacroInfo *> &Active,
-                                     const MacroInfo *Owner = nullptr) {
+                                     const MacroInvocation *Owner = nullptr) {
   SourceLocation End = Loc;
   while (!Tokens.empty()) {
     if (Tokens.front().is(tok::l_square)) {
@@ -127,14 +177,15 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
 
     // [cpp.subst] and [cpp.concat] precede rescanning for macro names.
     const IdentifierInfo *II = Name.getIdentifierInfo();
-    if (Owner && (Owner->getParameterNum(II) >= 0 ||
+    if (Owner && (Owner->Macro.getParameterNum(II) >= 0 ||
                   (Tokens.size() > 1 && Tokens[1].is(tok::hashhash))))
       return {};
     const MacroInfo *MI = PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
     if (!MI && Name.is(tok::kw___attribute))
       break;
-    if (!MI || MI->isBuiltinMacro() || llvm::is_contained(Active, MI))
+    if (!MI || MI->isBuiltinMacro())
       return {};
+    const bool Repeated = llvm::is_contained(Active, MI);
     ArrayRef<Token> Rest = Tokens.drop_front();
     ArrayRef<Token> Body = MI->tokens();
     const size_t Depth = Active.size();
@@ -150,27 +201,32 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
         return {};
       Body = MI->tokens();
     }
-    const MacroInfo *BodyOwner = MI;
+    MacroInvocation Call{*MI, {}};
+    const MacroInvocation *BodyOwner = &Call;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
       if (Active.size() != Depth &&
           (Body.empty() || Body.front().isNot(tok::l_square)))
         return {};
-      ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
-      if (Args.empty())
+      Call.Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
+      if (Call.Args.empty())
         return {};
-      MacroEnd = Args.back().getEndLoc();
+      MacroEnd = Call.Args.back().getEndLoc();
       if (MI->getNumParams() == 1 && Body.size() == 1 &&
           Body.front().is(tok::identifier) &&
           Body.front().getIdentifierInfo() == MI->params().front()) {
-        Body = Args.drop_front().drop_back();
+        Body = Call.Args.drop_front().drop_back();
         BodyOwner = Owner;
       }
     }
+    // [cpp.subst] expands arguments before rescanning the replacement list.
+    // A nested identity call in the file consumes a smaller source argument.
+    if (Repeated && (BodyOwner || MI->isVariadic()))
+      return {};
     Active.push_back(MI);
     SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
     Active.truncate(Depth);
-    if (AttrEnd.isInvalid())
+    if (AttrEnd.isInvalid() || (Repeated && AttrEnd == Loc))
       return {};
     if (!Body.empty()) {
       // An attribute and '=' in the same expansion cannot be separated.
@@ -178,6 +234,9 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
         return {};
       break;
     }
+    if (Owner && !Call.Args.empty() &&
+        !hasSafeAttributeArgs(*Owner, Call.Args, Loc, PP))
+      return {};
     if (AttrEnd != Loc)
       End = MacroEnd;
     Tokens = Rest;

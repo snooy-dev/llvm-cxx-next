@@ -1,7 +1,10 @@
 // RUN: %check_clang_tidy -std=c++26-or-later %s modernize-use-override,cppcoreguidelines-explicit-virtual-functions %t
-// RUN: %clang -std=c++26 -fsyntax-only %t.cpp
+// RUN: %clang -std=c++26 -Werror=gcc-compat -fsyntax-only %t.cpp
 // RUN: cp %t.cpp %t.first
 // RUN: clang-tidy %t.cpp -config="{}" -checks='-*,modernize-use-override' -fix -- -std=c++26 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning: --implicit-check-not=error:
+// RUN: diff %t.first %t.cpp
+// RUN: clang-tidy %t.cpp -config="{}" -checks='-*,cppcoreguidelines-explicit-virtual-functions' -fix -- -std=c++26 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning: --implicit-check-not=error:
 // RUN: diff %t.first %t.cpp
 
@@ -13,12 +16,16 @@
 #define NESTED_ALIAS ALIAS
 #define WRAP(X) NESTED_ALIAS(X)
 #define PAYLOAD clang::nonblocking) = delete("why"
+#define GNU_PAYLOAD clang::nonblocking) __attribute__((unused)
+#define GNU_ALIAS GNU_PAYLOAD
+#define NONBLOCKING clang::nonblocking(true)
 #define V virtual
 #define WHY(X) #X
 #define DROP(X)
 #define ATTR_BODY(X) [[X]] = delete("combined")
 #define BODY_ALIAS ATTR_BODY
 #define ID(X) X
+#define MAYBE_ATTR(...) __VA_OPT__(ATTR)
 #define COMBINED noexcept = delete("combined")
 #define ATTR_AND_DELETE ATTR = delete("combined attribute")
 #define SELECT(ATTR, FALLBACK) ATTR
@@ -81,6 +88,83 @@ struct Derived : Base {
   [[maybe_unused]] inline virtual/*keep*/ void o() WRAP(clang::nonblocking) = delete(WHY(virtual function));
   // CHECK-MESSAGES: :[[@LINE-1]]:48: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: {{\[\[maybe_unused\]\]}} inline /*keep*/ void o() WRAP(clang::nonblocking) override = delete(WHY(virtual function));
+};
+
+constexpr bool flags[] = {true};
+constexpr int alignments[] = {16};
+#define INDEXED(X) TYPE_ATTR(clang::nonblocking((flags[X])))
+#define INDEX_PAYLOAD 0]))) __attribute__((aligned(alignments[0
+#define INDEX_ALIAS INDEX_PAYLOAD
+#define SECOND_INDEX(A, B, ...) TYPE_ATTR(clang::nonblocking((flags[B])))
+
+struct Nested : Base {
+  virtual void f() ID(ID(ATTR)) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void f() ID(ID(ATTR)) override = delete("reason");
+
+  void g()ID(ID(ID(TYPE_ATTR(clang::nonblocking(true)))))DELETED("nested");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void g()ID(ID(ID(TYPE_ATTR(clang::nonblocking(true))))) override DELETED("nested");
+
+  virtual void h() ID(ID(WRAP(NONBLOCKING))) = delete("balanced");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void h() ID(ID(WRAP(NONBLOCKING))) override = delete("balanced");
+
+  virtual void i() ID(ID(INDEXED(0))) = delete("indexed");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void i() ID(ID(INDEXED(0))) override = delete("indexed");
+};
+
+struct UneditableNested : Base {
+  virtual void f() ID(ID(INDEXED(INDEX_PAYLOAD))) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void f() ID(ID(INDEXED(INDEX_PAYLOAD))) = delete("reason");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void g() ID(ID(SECOND_INDEX(0, INDEX_ALIAS, ignored))) = delete("alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void g() ID(ID(SECOND_INDEX(0, INDEX_ALIAS, ignored))) = delete("alias");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void h() ID(ID(ATTR_AND_DELETE));
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void h() ID(ID(ATTR_AND_DELETE));
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void i() ID(ID(DELETED("reason")));
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void i() ID(ID(DELETED("reason")));
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void j() ID(ID(JOIN(_ATTR))) = delete("pasted");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void j() ID(ID(JOIN(_ATTR))) = delete("pasted");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void k() ID(ID(SELECT(ATTR, 0))) = delete("substituted");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void k() ID(ID(SELECT(ATTR, 0))) = delete("substituted");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void l() ID(ID(MAYBE_ATTR(1))) = delete("conditional");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void l() ID(ID(MAYBE_ATTR(1))) = delete("conditional");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  V void m() ID(ID(ATTR)) = delete(WHY(virtual));
+  // CHECK-MESSAGES: :[[@LINE-1]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: V void m() ID(ID(ATTR)) = delete(WHY(virtual));
+  // SECOND: :[[@LINE-3]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void n() ID(ID(WRAP(GNU_PAYLOAD))) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void n() ID(ID(WRAP(GNU_PAYLOAD))) = delete("reason");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void o() WRAP(GNU_ALIAS) = delete("alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void o() WRAP(GNU_ALIAS) = delete("alias");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
 
 template <class T> using R = T;
