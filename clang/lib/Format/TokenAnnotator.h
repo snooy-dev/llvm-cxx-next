@@ -152,6 +152,10 @@ public:
     return !endsWith(tok::semi);
   }
 
+  bool startsWithExpansionStatement() const {
+    return startsWith(tok::kw_template, tok::kw_for);
+  }
+
   /// \c true if this line starts a namespace definition.
   bool startsWithNamespace() const {
     return startsWith(tok::kw_namespace) || startsWith(TT_NamespaceMacro) ||

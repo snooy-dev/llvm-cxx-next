@@ -230,6 +230,30 @@ void UnwrappedLineParser::parse() {
     // In a first run, format everything with the lines containing macro calls
     // replaced by the expansion.
     if (!ExpandedLines.empty()) {
+      // The matching block line indices refer to positions in Lines. In this
+      // run, lines with macro calls are replaced by their expansions, which
+      // can span a different number of lines, so map each position to the
+      // position of the last line it is replaced by.
+      SmallVector<size_t> ExpandedLineIndex;
+      ExpandedLineIndex.reserve(Lines.size());
+      size_t ExpandedLineCount = 0;
+      for (const auto &Line : Lines) {
+        size_t LineCount = 1;
+        if (!Line.Tokens.empty()) {
+          auto it = ExpandedLines.find(Line.Tokens.begin()->Tok);
+          if (it != ExpandedLines.end())
+            LineCount = it->second.size();
+        }
+        ExpandedLineCount += LineCount;
+        ExpandedLineIndex.push_back(LineCount > 0
+                                        ? ExpandedLineCount - 1
+                                        : UnwrappedLine::kInvalidIndex);
+      }
+      auto MapLineIndex = [&](size_t Index) {
+        return Index < ExpandedLineIndex.size() ? ExpandedLineIndex[Index]
+                                                : Index;
+      };
+
       LLVM_DEBUG(llvm::dbgs() << "Expanded lines:\n");
       for (auto &Line : Lines) {
         if (!Line.Tokens.empty()) {
@@ -243,10 +267,16 @@ void UnwrappedLineParser::parse() {
             continue;
           }
         }
+        const auto OpeningLineIndex = Line.MatchingOpeningBlockLineIndex;
+        const auto ClosingLineIndex = Line.MatchingClosingBlockLineIndex;
+        Line.MatchingOpeningBlockLineIndex = MapLineIndex(OpeningLineIndex);
+        Line.MatchingClosingBlockLineIndex = MapLineIndex(ClosingLineIndex);
         Line.InMacroExpansion = true;
         LLVM_DEBUG(printDebugInfo(Line));
         Callback.consumeUnwrappedLine(Line);
         Line.InMacroExpansion = false;
+        Line.MatchingOpeningBlockLineIndex = OpeningLineIndex;
+        Line.MatchingClosingBlockLineIndex = ClosingLineIndex;
       }
       Callback.finishRun();
     }
@@ -1609,6 +1639,10 @@ void UnwrappedLineParser::parseStructuralElement(
       *IfLeftBrace = Tok;
     return;
   }
+  case tok::kw_template:
+    if (!IsCpp || !Tokens->peekNextToken(/*SkipComment=*/true)->is(tok::kw_for))
+      break;
+    [[fallthrough]];
   case tok::kw_for:
   case tok::kw_while:
     if (Style.isJavaScript() && Line->MustBeDeclaration) {
@@ -3678,26 +3712,30 @@ void UnwrappedLineParser::parseLoopBody(bool KeepBraces, bool WrapRightBrace) {
     FormatTok->setFinalizedType(TT_ControlStatementLBrace);
     FormatToken *LeftBrace = FormatTok;
     CompoundStatementIndenter Indenter(this, Style, Line->Level);
-    parseBlock(/*MustBeDeclaration=*/false, /*AddLevels=*/1u,
-               /*MunchSemi=*/true, KeepBraces);
+    // A semicolon after the loop is a null statement [stmt.expr]. Let the
+    // enclosing level count it before deciding whether to remove its braces.
+    const bool MunchSemi = !IsCpp || !Style.RemoveBracesLLVM;
+    parseBlock(/*MustBeDeclaration=*/false, /*AddLevels=*/1u, MunchSemi,
+               KeepBraces);
     setPreviousRBraceType(TT_ControlStatementRBrace);
     if (!KeepBraces) {
       assert(!NestedTooDeep.empty());
       if (!NestedTooDeep.back())
         markOptionalBraces(LeftBrace);
     }
-    if (WrapRightBrace)
+    if (WrapRightBrace && (MunchSemi || FormatTok->isNot(tok::semi)))
       addUnwrappedLine();
   } else {
     parseUnbracedBody();
   }
 
-  if (!KeepBraces)
+  if (Style.RemoveBracesLLVM)
     NestedTooDeep.pop_back();
 }
 
 void UnwrappedLineParser::parseForOrWhileLoop(bool HasParens) {
-  assert((FormatTok->isOneOf(tok::kw_for, tok::kw_while, TT_ForEachMacro) ||
+  assert((FormatTok->isOneOf(tok::kw_for, tok::kw_while, tok::kw_template,
+                             TT_ForEachMacro) ||
           (Style.isVerilog() &&
            FormatTok->isOneOf(Keywords.kw_always, Keywords.kw_always_comb,
                               Keywords.kw_always_ff, Keywords.kw_always_latch,
@@ -3708,6 +3746,9 @@ void UnwrappedLineParser::parseForOrWhileLoop(bool HasParens) {
   const bool KeepBraces = !Style.RemoveBracesLLVM ||
                           FormatTok->isNoneOf(tok::kw_for, tok::kw_while);
 
+  // [stmt.expand] requires a compound-statement even with RemoveBracesLLVM.
+  if (FormatTok->is(tok::kw_template))
+    nextToken();
   nextToken();
   // JS' for await ( ...
   if (Style.isJavaScript() && FormatTok->is(Keywords.kw_await))

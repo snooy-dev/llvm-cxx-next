@@ -1,0 +1,516 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef _LIBCPP_INPLACE_VECTOR
+#define _LIBCPP_INPLACE_VECTOR
+
+/*
+    inplace_vector synopsis (partial)
+
+namespace std {
+  template<class T, size_t N> class inplace_vector;
+
+  // [inplace.vector.erasure], erasure
+  template<class T, size_t N, class U = T>
+    constexpr size_t erase(inplace_vector<T, N>& c, const U& value);
+  template<class T, size_t N, class Predicate>
+    constexpr size_t erase_if(inplace_vector<T, N>& c, Predicate pred);
+}
+*/
+
+#if __cplusplus < 201103L && defined(_LIBCPP_USE_FROZEN_CXX03_HEADERS)
+#  include <__cxx03/__config>
+#else
+#  include <__config>
+#  include <version>
+
+// [inplace.vector.syn]
+#  include <compare>
+#  include <initializer_list>
+
+#  if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_INPLACE_VECTOR
+
+#    include <__algorithm/move.h>
+#    include <__algorithm/remove.h>
+#    include <__algorithm/remove_if.h>
+#    include <__assert>
+#    include <__concepts/assignable.h>
+#    include <__cstddef/ptrdiff_t.h>
+#    include <__cstddef/size_t.h>
+#    include <__fwd/optional.h>
+#    include <__iterator/iterator_traits.h>
+#    include <__iterator/move_iterator.h>
+#    include <__iterator/reverse_iterator.h>
+#    include <__memory/addressof.h>
+#    include <__memory/construct_at.h>
+#    include <__new/exceptions.h>
+#    include <__new/launder.h>
+#    include <__new/placement_new_delete.h>
+#    include <__optional/nullopt_t.h>
+#    include <__optional/optional_ref.h>
+#    include <__ranges/access.h>
+#    include <__ranges/concepts.h>
+#    include <__ranges/container_compatible_range.h>
+#    include <__ranges/from_range.h>
+#    include <__ranges/size.h>
+#    include <__type_traits/conditional.h>
+#    include <__type_traits/integral_constant.h>
+#    include <__type_traits/is_assignable.h>
+#    include <__type_traits/is_constructible.h>
+#    include <__type_traits/is_destructible.h>
+#    include <__type_traits/is_nothrow_assignable.h>
+#    include <__type_traits/is_nothrow_constructible.h>
+#    include <__type_traits/is_same.h>
+#    include <__type_traits/is_scalar.h>
+#    include <__type_traits/is_trivially_assignable.h>
+#    include <__type_traits/is_trivially_constructible.h>
+#    include <__type_traits/make_unsigned.h>
+#    include <__type_traits/remove_cv.h>
+#    include <__utility/exception_guard.h>
+#    include <__utility/forward.h>
+#    include <__utility/in_place.h>
+#    include <__utility/move.h>
+#    include <__utility/unreachable.h>
+#    include <stdexcept>
+
+#    if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
+#      pragma GCC system_header
+#    endif
+
+_LIBCPP_PUSH_MACROS
+#    include <__undef_macros>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+template <class _Tp, size_t _Cap>
+struct __inplace_vector_storage {
+  static_assert(is_same_v<_Tp, remove_cv_t<_Tp>>,
+                "experimental inplace_vector requires a cv-unqualified element type for nonzero capacity");
+
+  using __array = _Tp[_Cap];
+  // Union copy and assignment also start the lifetimes of nested objects.
+  union {
+    alignas(_Tp) conditional_t<is_scalar_v<_Tp>, __array, unsigned char[sizeof(__array)]> __storage_;
+  };
+  size_t __size_ = 0;
+
+  constexpr __inplace_vector_storage() noexcept
+    requires is_scalar_v<_Tp>
+  {
+    if consteval {
+      for (size_t __i = 0; __i < _Cap; ++__i)
+        __storage_[__i] = _Tp();
+    } else {
+      ::new (static_cast<void*>(&__storage_)) _Tp[_Cap];
+    }
+  }
+
+  // [intro.object] Starting the byte array's lifetime implicitly creates the
+  // array of _Tp without constructing its elements. This requires runtime
+  // initialization until std::start_lifetime (P3726R2) is available.
+  __inplace_vector_storage() noexcept { ::new (static_cast<void*>(&__storage_)) unsigned char[sizeof(__array)]; }
+
+  constexpr const _Tp* __data() const noexcept {
+    if constexpr (is_scalar_v<_Tp>)
+      return __storage_;
+    else
+      return *std::launder(reinterpret_cast<const __array*>(&__storage_));
+  }
+};
+
+template <class _Tp>
+struct __inplace_vector_storage<_Tp, 0> {
+  static constexpr size_t __size_ = 0;
+  static constexpr _Tp* __data() noexcept { return nullptr; }
+};
+
+template <class _Tp, size_t _Cap>
+class inplace_vector : private __inplace_vector_storage<_Tp, _Cap> {
+  static constexpr bool __nothrow_move_construct = _Cap == 0 || is_nothrow_move_constructible_v<_Tp>;
+  static constexpr bool __nothrow_move_assign =
+      _Cap == 0 || (is_nothrow_move_assignable_v<_Tp> && is_nothrow_move_constructible_v<_Tp>);
+
+public:
+  using value_type             = _Tp;
+  using pointer                = _Tp*;
+  using const_pointer          = const _Tp*;
+  using reference              = value_type&;
+  using const_reference        = const value_type&;
+  using size_type              = size_t;
+  using difference_type        = ptrdiff_t;
+  using iterator               = pointer;
+  using const_iterator         = const_pointer;
+  using reverse_iterator       = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+  constexpr inplace_vector() noexcept
+    requires(_Cap == 0)
+  = default;
+  constexpr inplace_vector() noexcept {}
+  constexpr explicit inplace_vector(size_type __n) : inplace_vector() { resize(__n); }
+  constexpr inplace_vector(size_type __n, const _Tp& __value) : inplace_vector() { resize(__n, __value); }
+
+  template <class _InputIterator>
+    requires __has_input_iterator_category<_InputIterator>::value
+  constexpr inplace_vector(_InputIterator __first, _InputIterator __last) : inplace_vector() {
+    if constexpr (__has_random_access_iterator_category<_InputIterator>::value) {
+      if (std::__to_unsigned_like(__last - __first) > capacity())
+        std::__throw_bad_alloc();
+    }
+    for (; __first != __last; ++__first) {
+      if (size() == capacity())
+        std::__throw_bad_alloc();
+      unchecked_emplace_back(*__first);
+    }
+  }
+
+  template <_ContainerCompatibleRange<_Tp> _Range>
+  constexpr inplace_vector(from_range_t, _Range&& __rg) : inplace_vector() {
+    // LWG 4396: a constant range size exceeding the capacity is ill-formed.
+    if constexpr (requires { typename bool_constant<ranges::size(__rg) <= _Cap>; })
+      static_assert(ranges::size(__rg) <= _Cap, "inplace_vector: range size exceeds capacity");
+    append_range(__rg);
+  }
+
+  constexpr inplace_vector(const inplace_vector&)
+    requires(_Cap == 0 || is_trivially_copy_constructible_v<_Tp>)
+  = default;
+  constexpr inplace_vector(const inplace_vector& __other) : inplace_vector(__other.begin(), __other.end()) {}
+  inplace_vector(const inplace_vector&)
+    requires(_Cap != 0 && !is_copy_constructible_v<_Tp>)
+  = delete;
+
+  constexpr inplace_vector(inplace_vector&&) noexcept(__nothrow_move_construct)
+    requires(_Cap == 0 || is_trivially_move_constructible_v<_Tp>)
+  = default;
+  constexpr inplace_vector(inplace_vector&& __other) noexcept(__nothrow_move_construct)
+      : inplace_vector(std::make_move_iterator(__other.begin()), std::make_move_iterator(__other.end())) {}
+  inplace_vector(inplace_vector&&)
+    requires(_Cap != 0 && !is_move_constructible_v<_Tp>)
+  = delete;
+
+  constexpr inplace_vector(initializer_list<_Tp> __il) : inplace_vector() {
+    reserve(__il.size());
+    for (const auto& __element : __il)
+      unchecked_push_back(__element);
+  }
+
+  // Assignment between differently sized vectors can both create and destroy elements.
+  constexpr inplace_vector& operator=(const inplace_vector&)
+    requires(_Cap == 0 || (is_trivially_copy_assignable_v<_Tp> && is_trivially_copy_constructible_v<_Tp> &&
+                           is_trivially_destructible_v<_Tp>))
+  = default;
+  constexpr inplace_vector& operator=(const inplace_vector& __other) {
+    if (this != std::addressof(__other))
+      assign(__other.begin(), __other.end());
+    return *this;
+  }
+  inplace_vector& operator=(const inplace_vector&)
+    requires(_Cap != 0 && (!is_copy_assignable_v<_Tp> || !is_copy_constructible_v<_Tp>))
+  = delete;
+
+  constexpr inplace_vector& operator=(inplace_vector&&) noexcept(__nothrow_move_assign)
+    requires(_Cap == 0 || (is_trivially_move_assignable_v<_Tp> && is_trivially_move_constructible_v<_Tp> &&
+                           is_trivially_destructible_v<_Tp>))
+  = default;
+  constexpr inplace_vector& operator=(inplace_vector&& __other) noexcept(__nothrow_move_assign) {
+    if (this != std::addressof(__other))
+      assign(std::make_move_iterator(__other.begin()), std::make_move_iterator(__other.end()));
+    return *this;
+  }
+  inplace_vector& operator=(inplace_vector&&)
+    requires(_Cap != 0 && (!is_move_assignable_v<_Tp> || !is_move_constructible_v<_Tp>))
+  = delete;
+
+  constexpr inplace_vector& operator=(initializer_list<_Tp> __il) {
+    assign(__il);
+    return *this;
+  }
+
+  template <class _InputIterator>
+    requires __has_input_iterator_category<_InputIterator>::value
+  constexpr void assign(_InputIterator __first, _InputIterator __last) {
+    if constexpr (__has_random_access_iterator_category<_InputIterator>::value) {
+      if (std::__to_unsigned_like(__last - __first) > capacity())
+        std::__throw_bad_alloc();
+    }
+    __assign(__first, __last);
+  }
+
+  template <_ContainerCompatibleRange<_Tp> _Range>
+  constexpr void assign_range(_Range&& __rg) {
+    static_assert(assignable_from<_Tp&, ranges::range_reference_t<_Range>>,
+                  "inplace_vector::assign_range: element is not assignable from range reference");
+    // [sequence.reqmts] (LWG 4396) makes a constant size above capacity ill-formed.
+    if constexpr (requires { typename bool_constant<ranges::size(__rg) <= _Cap>; }) {
+      static_assert(ranges::size(__rg) <= _Cap, "inplace_vector::assign_range: range size exceeds capacity");
+    } else if constexpr (ranges::sized_range<_Range>) {
+      if (std::__to_unsigned_like(ranges::size(__rg)) > capacity())
+        std::__throw_bad_alloc();
+    }
+
+    auto __first = ranges::begin(__rg);
+    auto __last  = ranges::end(__rg);
+    __assign(__first, __last);
+  }
+
+  constexpr void assign(size_type __n, const _Tp& __u) {
+    reserve(__n);
+    for (size_type __i = 0; __i < __n && __i < size(); ++__i)
+      data()[__i] = __u;
+    resize(__n, __u);
+  }
+
+  constexpr void assign(initializer_list<_Tp> __il) { assign(__il.begin(), __il.end()); }
+
+  constexpr ~inplace_vector()
+    requires(_Cap == 0 || is_trivially_destructible_v<_Tp>)
+  = default;
+  constexpr ~inplace_vector() { clear(); }
+
+  [[nodiscard]] constexpr iterator begin() noexcept { return data(); }
+  [[nodiscard]] constexpr const_iterator begin() const noexcept { return data(); }
+  [[nodiscard]] constexpr iterator end() noexcept { return data() + size(); }
+  [[nodiscard]] constexpr const_iterator end() const noexcept { return data() + size(); }
+  [[nodiscard]] constexpr reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  [[nodiscard]] constexpr const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+  [[nodiscard]] constexpr reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  [[nodiscard]] constexpr const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+  [[nodiscard]] constexpr const_iterator cbegin() const noexcept { return begin(); }
+  [[nodiscard]] constexpr const_iterator cend() const noexcept { return end(); }
+  [[nodiscard]] constexpr const_reverse_iterator crbegin() const noexcept { return rbegin(); }
+  [[nodiscard]] constexpr const_reverse_iterator crend() const noexcept { return rend(); }
+
+  // [inplace.vector.capacity]
+  [[nodiscard]] constexpr bool empty() const noexcept { return size() == 0; }
+  [[nodiscard]] constexpr size_type size() const noexcept { return this->__size_; }
+  [[nodiscard]] static constexpr size_type max_size() noexcept { return _Cap; }
+  [[nodiscard]] static constexpr size_type capacity() noexcept { return _Cap; }
+
+  constexpr void resize(size_type __n) { __resize(__n); }
+  constexpr void resize(size_type __n, const _Tp& __x) { __resize(__n, __x); }
+
+  static constexpr void reserve(size_type __n) {
+    if (__n > capacity())
+      std::__throw_bad_alloc();
+  }
+
+  static constexpr void shrink_to_fit() noexcept {}
+
+  [[nodiscard]] constexpr reference operator[](size_type __n) noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(__n < size(), "inplace_vector::operator[] index out of bounds");
+    return data()[__n];
+  }
+
+  [[nodiscard]] constexpr const_reference operator[](size_type __n) const noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(__n < size(), "inplace_vector::operator[] index out of bounds");
+    return data()[__n];
+  }
+
+  [[nodiscard]] constexpr reference at(size_type __n) {
+    if (__n >= size())
+      std::__throw_out_of_range("inplace_vector::at");
+    return data()[__n];
+  }
+
+  [[nodiscard]] constexpr const_reference at(size_type __n) const {
+    if (__n >= size())
+      std::__throw_out_of_range("inplace_vector::at");
+    return data()[__n];
+  }
+
+  [[nodiscard]] constexpr reference front() noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::front called on an empty vector");
+    return *data();
+  }
+
+  [[nodiscard]] constexpr const_reference front() const noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::front called on an empty vector");
+    return *data();
+  }
+
+  [[nodiscard]] constexpr reference back() noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::back called on an empty vector");
+    return data()[size() - 1];
+  }
+
+  [[nodiscard]] constexpr const_reference back() const noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::back called on an empty vector");
+    return data()[size() - 1];
+  }
+
+  [[nodiscard]] constexpr pointer data() noexcept { return const_cast<pointer>(this->__data()); }
+  [[nodiscard]] constexpr const_pointer data() const noexcept { return this->__data(); }
+
+  // [inplace.vector.modifiers]
+  template <class... _Args>
+  constexpr reference emplace_back(_Args&&... __args) {
+    if (size() == capacity())
+      std::__throw_bad_alloc();
+    return unchecked_emplace_back(std::forward<_Args>(__args)...);
+  }
+
+  constexpr reference push_back(const _Tp& __x) { return emplace_back(__x); }
+  constexpr reference push_back(_Tp&& __x) { return emplace_back(std::move(__x)); }
+
+  template <_ContainerCompatibleRange<_Tp> _Range>
+  constexpr void append_range(_Range&& __rg) {
+    if constexpr (ranges::sized_range<_Range>) {
+      if (std::__to_unsigned_like(ranges::size(__rg)) > capacity() - size())
+        std::__throw_bad_alloc();
+    }
+
+    auto __first = ranges::begin(__rg);
+    auto __last  = ranges::end(__rg);
+    if constexpr (_Cap == 0) {
+      if (__first != __last)
+        std::__throw_bad_alloc();
+    } else {
+      // The input may refer to this vector. Keep its original end until traversal finishes.
+      size_type __new_size = size();
+      auto __guard = std::__make_exception_guard([this, &__new_size] {
+        while (__new_size > size())
+          std::destroy_at(data() + --__new_size);
+      });
+      for (; __first != __last; ++__first) {
+        if (__new_size == capacity())
+          std::__throw_bad_alloc();
+        std::construct_at(data() + __new_size, *__first);
+        ++__new_size;
+      }
+      this->__size_ = __new_size;
+      __guard.__complete();
+    }
+  }
+
+  constexpr void pop_back() noexcept {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(!empty(), "inplace_vector::pop_back called on an empty vector");
+    if constexpr (_Cap != 0) {
+      pointer __p = data() + --this->__size_;
+      std::destroy_at(__p);
+      // Defaulted copies and moves of the union read the entire active array
+      // during constant evaluation. Keep unused scalar slots value-initialized.
+      if consteval {
+        if constexpr (is_scalar_v<_Tp>)
+          std::construct_at(__p);
+      }
+    } else {
+      std::unreachable();
+    }
+  }
+
+  template <class... _Args>
+  [[nodiscard]] constexpr optional<reference> try_emplace_back(_Args&&... __args) {
+    if (size() == capacity())
+      return nullopt;
+    return optional<reference>(in_place, unchecked_emplace_back(std::forward<_Args>(__args)...));
+  }
+
+  [[nodiscard]] constexpr optional<reference> try_push_back(const _Tp& __x) { return try_emplace_back(__x); }
+  [[nodiscard]] constexpr optional<reference> try_push_back(_Tp&& __x) { return try_emplace_back(std::move(__x)); }
+
+  template <class... _Args>
+  constexpr reference unchecked_emplace_back(_Args&&... __args) {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(
+        size() < capacity(), "inplace_vector::unchecked_emplace_back called on a full vector");
+    if constexpr (_Cap == 0) {
+      std::unreachable();
+    } else {
+      pointer __p = std::construct_at(end(), std::forward<_Args>(__args)...);
+      ++this->__size_;
+      return *__p;
+    }
+  }
+
+  constexpr reference unchecked_push_back(const _Tp& __x) { return unchecked_emplace_back(__x); }
+  constexpr reference unchecked_push_back(_Tp&& __x) { return unchecked_emplace_back(std::move(__x)); }
+
+  constexpr iterator erase(const_iterator __position) {
+    _LIBCPP_ASSERT_VALID_ELEMENT_ACCESS(__position >= cbegin() && __position < cend(),
+                                        "inplace_vector::erase(iterator) called with a non-dereferenceable iterator");
+    return erase(__position, __position + 1);
+  }
+
+  constexpr iterator erase(const_iterator __first, const_iterator __last) {
+    _LIBCPP_ASSERT_VALID_INPUT_RANGE(cbegin() <= __first && __first <= __last && __last <= cend(),
+                                     "inplace_vector::erase(first, last) called with invalid range");
+    iterator __pos = begin() + (__first - cbegin());
+    if (__first != __last) {
+      iterator __new_end = std::move(__pos + (__last - __first), end(), __pos);
+      while (end() != __new_end)
+        pop_back();
+    }
+    return __pos;
+  }
+
+  constexpr void clear() noexcept {
+    while (!empty())
+      pop_back();
+  }
+
+private:
+  template <class _InputIterator, class _Sentinel>
+  constexpr void __assign(_InputIterator& __first, _Sentinel& __last) {
+    size_type __i = 0;
+    for (; __first != __last; ++__first) {
+      if (__i == capacity())
+        std::__throw_bad_alloc();
+      if (__i < size())
+        data()[__i] = *__first;
+      else
+        unchecked_emplace_back(*__first);
+      ++__i;
+    }
+    while (size() > __i)
+      pop_back();
+  }
+
+  template <class... _Args>
+  constexpr void __resize(size_type __n, const _Args&... __args) {
+    reserve(__n);
+    if (__n <= size()) {
+      while (size() > __n)
+        pop_back();
+      return;
+    }
+
+    auto __guard = std::__make_exception_guard([this, __old_size = size()] {
+      while (size() > __old_size)
+        pop_back();
+    });
+    while (size() < __n)
+      unchecked_emplace_back(__args...);
+    __guard.__complete();
+  }
+};
+
+// [inplace.vector.erasure]
+template <class _Tp, size_t _Cap, class _Up = _Tp>
+constexpr size_t erase(inplace_vector<_Tp, _Cap>& __c, const _Up& __value) {
+  auto __old_size = __c.size();
+  __c.erase(std::remove(__c.begin(), __c.end(), __value), __c.end());
+  return __old_size - __c.size();
+}
+
+template <class _Tp, size_t _Cap, class _Predicate>
+constexpr size_t erase_if(inplace_vector<_Tp, _Cap>& __c, _Predicate __pred) {
+  auto __old_size = __c.size();
+  __c.erase(std::remove_if(__c.begin(), __c.end(), __pred), __c.end());
+  return __old_size - __c.size();
+}
+
+_LIBCPP_END_NAMESPACE_STD
+
+_LIBCPP_POP_MACROS
+
+#  endif // _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_INPLACE_VECTOR
+
+#endif // __cplusplus < 201103L && defined(_LIBCPP_USE_FROZEN_CXX03_HEADERS)
+
+#endif // _LIBCPP_INPLACE_VECTOR

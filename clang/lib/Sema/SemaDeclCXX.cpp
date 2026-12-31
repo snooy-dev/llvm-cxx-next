@@ -10248,7 +10248,8 @@ bool SpecialMemberDeletionInfo::shouldDeleteForSubobjectCall(
   } DiagKind = NotSet;
 
   if (SMOR.getKind() == Sema::SpecialMemberOverloadResult::NoMemberOrDeleted) {
-    if (CSM == CXXSpecialMemberKind::DefaultConstructor && Field &&
+    if (!S.getLangOpts().CPlusPlus26 &&
+        CSM == CXXSpecialMemberKind::DefaultConstructor && Field &&
         Field->getParent()->isUnion()) {
       // [class.default.ctor]p2:
       //   A defaulted default constructor for class X is defined as deleted if
@@ -10435,15 +10436,44 @@ bool SpecialMemberDeletionInfo::shouldDeleteForField(FieldDecl *FD) {
   QualType FieldType = S.Context.getBaseElementType(FD->getType());
   CXXRecordDecl *FieldRecord = FieldType->getAsCXXRecordDecl();
 
-  if (inUnion() && shouldDeleteForVariantObjCPtrMember(FD, FieldType))
+  bool IsVariant = FD->getParent()->isUnion();
+  if (IsVariant && (shouldDeleteForVariantObjCPtrMember(FD, FieldType) ||
+                    shouldDeleteForVariantPtrAuthMember(FD)))
     return true;
 
-  if (inUnion() && shouldDeleteForVariantPtrAuthMember(FD))
-    return true;
+  if (S.getLangOpts().CPlusPlus26 &&
+      (CSM == CXXSpecialMemberKind::DefaultConstructor ||
+       CSM == CXXSpecialMemberKind::Destructor)) {
+    if (FD->isAnonymousStructOrUnion() && FieldRecord->isUnion()) {
+      for (FieldDecl *Variant : FieldRecord->fields())
+        if (!Variant->isInvalidDecl() && !Variant->isUnnamedBitField() &&
+            shouldDeleteForField(Variant))
+          return true;
+      return false;
+    }
+
+    if (IsVariant) {
+      // C++26 [class.default.ctor]p2: only a variant with a default member
+      // initializer needs an accessible, non-deleted destructor.
+      if (!FD->hasInClassInitializer())
+        return false;
+
+      // C++26 [class.dtor]p7.2.2: only a union's destructor can be deleted
+      // because of a variant member's non-trivial destructor.
+      if (CSM == CXXSpecialMemberKind::Destructor) {
+        if (!inUnion() || !FieldRecord || FieldRecord->hasTrivialDestructor())
+          return false;
+        if (Diagnose)
+          S.Diag(FD->getLocation(), diag::note_deleted_union_dtor_initializer)
+              << MD->getParent() << FD;
+        return true;
+      }
+    }
+  }
 
   if (CSM == CXXSpecialMemberKind::DefaultConstructor) {
     // For a default constructor, all references must be initialized in-class
-    // and, if a union, it must have a non-const member.
+    // and, before C++26, a union must have a non-const member.
     if (FieldType->isReferenceType() && !FD->hasInClassInitializer()) {
       if (Diagnose)
         S.Diag(FD->getLocation(), diag::note_deleted_default_ctor_uninit_field)
@@ -10679,8 +10709,36 @@ bool Sema::ShouldDeleteSpecialMember(CXXMethodDecl *MD,
                                  : SMI.VisitPotentiallyConstructedBases))
     return true;
 
-  if (SMI.shouldDeleteForAllConstMembers())
+  if (!getLangOpts().CPlusPlus26 && SMI.shouldDeleteForAllConstMembers())
     return true;
+
+  // C++26 [class.dtor]p7.2.1: default-initialization of the union must
+  // select a non-deleted, trivial constructor.
+  if (getLangOpts().CPlusPlus26 && RD->isUnion() &&
+      CSM == CXXSpecialMemberKind::Destructor) {
+    constexpr auto DefaultCtor = CXXSpecialMemberKind::DefaultConstructor;
+    auto Result = lookupCallFromSpecialMember(*this, RD, DefaultCtor, 0, false);
+    CXXMethodDecl *Ctor = Result.getMethod();
+    enum { NoViable, Ambiguous, Deleted, NonTrivial, None } Reason = None;
+    if (Result.getKind() == SpecialMemberOverloadResult::Ambiguous)
+      Reason = Ambiguous;
+    else if (!Ctor)
+      Reason = NoViable;
+    else if (Ctor->isDeleted())
+      Reason = Deleted;
+    // CheckCompletedCXXClass checks the destructor before setting the
+    // triviality of explicitly defaulted constructors.
+    else if (Ctor->isUserProvided() ||
+             !SpecialMemberIsTrivial(Ctor, DefaultCtor))
+      Reason = NonTrivial;
+
+    if (Reason != None) {
+      if (Diagnose)
+        Diag(RD->getLocation(), diag::note_deleted_union_dtor_ctor)
+            << RD << Reason;
+      return true;
+    }
+  }
 
   if (getLangOpts().CUDA) {
     // We should delete the special member in CUDA mode if target inference
@@ -10979,6 +11037,13 @@ static bool checkTrivialClassMembers(Sema &S, CXXRecordDecl *RD,
           << RD << FieldType.getObjCLifetime();
       return false;
     }
+
+    // C++26 [class.default.ctor]p3, [class.dtor]p8: the corresponding
+    // special member of a variant need not be trivial.
+    if (S.getLangOpts().CPlusPlus26 && RD->isUnion() &&
+        (CSM == CXXSpecialMemberKind::DefaultConstructor ||
+         CSM == CXXSpecialMemberKind::Destructor))
+      continue;
 
     bool ConstRHS = ConstArg && !FI->isMutable();
     if (!checkTrivialSubobjectCall(S, FI->getLocation(), FieldType, ConstRHS,
@@ -14725,6 +14790,12 @@ bool SpecialMemberExceptionSpecInfo::visitField(FieldDecl *FD) {
       ExceptSpec.CalledExpr(E);
   } else if (auto *RD = S.Context.getBaseElementType(FD->getType())
                             ->getAsCXXRecordDecl()) {
+    // C++26 [except.spec]p7: no constructor is invoked for a variant
+    // without a default member initializer.
+    if (S.getLangOpts().CPlusPlus26 &&
+        CSM == CXXSpecialMemberKind::DefaultConstructor &&
+        FD->getParent()->isUnion() && !FD->isAnonymousStructOrUnion())
+      return false;
     visitClassSubobject(RD, FD, FD->getType().getCVRQualifiers());
   }
   return false;
@@ -17140,6 +17211,11 @@ void Sema::FinalizeVarWithDestructor(VarDecl *VD, CXXRecordDecl *ClassDecl) {
   if (ClassDecl->isInvalidDecl()) return;
   if (ClassDecl->hasIrrelevantDestructor()) return;
   if (ClassDecl->isDependentContext()) return;
+
+  // [class.dtor]p2: an anonymous union has no implicit destructor.
+  if (getLangOpts().CPlusPlus26 && ClassDecl->isUnion() &&
+      ClassDecl->isAnonymousStructOrUnion())
+    return;
 
   if (VD->isNoDestroy(getASTContext()))
     return;

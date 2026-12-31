@@ -1,11 +1,89 @@
 // RUN: %check_clang_tidy -std=c++26-or-later %s modernize-use-override,cppcoreguidelines-explicit-virtual-functions %t
+// RUN: %clang -std=c++26 -fsyntax-only %t.cpp
+// RUN: cp %t.cpp %t.first
+// RUN: clang-tidy %t.cpp -config="{}" -checks='-*,modernize-use-override' -fix -- -std=c++26 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning: --implicit-check-not=error:
+// RUN: diff %t.first %t.cpp
+
+#define DELETED(Reason) = delete(Reason)
+#define UNUSED __attribute__((unused))
+#define ATTR [[clang::nonblocking]]
+#define TYPE_ATTR(X) [[X]]
+#define ID(X) X
+#define COMBINED noexcept = delete("combined")
+#define ATTR_AND_DELETE ATTR = delete("combined attribute")
+#define SELECT(ATTR, FALLBACK) ATTR
+#define FORWARD(ATTR, ...) ID(ATTR)
+#define PASS(ATTR) ATTR
+#define PREFIX = delete
+#define PREFIX_ATTR ATTR
+#define JOIN(X) PREFIX ## X
 
 struct Base {
   virtual void f() = delete("");
+  virtual void g() = delete;
+  virtual void h() = delete;
+  virtual void i() = delete;
+  virtual void j() = delete;
+  virtual void k() = delete;
+  virtual void l() = delete;
 };
 
 struct Derived : Base {
   virtual void f() = delete("");
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: void f() override = delete("");
+
+  virtual void g()DELETED("use f instead");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void g() override DELETED("use f instead");
+
+  void h()UNUSED /* keep */ = delete("unsupported");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void h() override UNUSED /* keep */ = delete("unsupported");
+
+  virtual void i()ATTR = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void i()ATTR override = delete("reason");
+
+  void j() noexcept [[]] /* keep */ ID(DELETED("reason"));
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void j() noexcept {{\[\[\]\]}} override /* keep */ ID(DELETED("reason"));
+
+  void k()TYPE_ATTR(clang::nonblocking(true))UNUSED = delete("nested");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void k()TYPE_ATTR(clang::nonblocking(true)) override UNUSED = delete("nested");
+
+  void l() PASS(ATTR) = delete("forwarded attribute");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void l() PASS(ATTR) override = delete("forwarded attribute");
+};
+
+#undef TYPE_ATTR
+
+struct Uneditable : Base {
+  virtual void f() COMBINED;
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void f() COMBINED;
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void g() ATTR_AND_DELETE;
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void g() ATTR_AND_DELETE;
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void h() SELECT(= delete("reason"), = delete);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void h() SELECT(= delete("reason"), = delete);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void i() FORWARD(DELETED("nested"), 0);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void i() FORWARD(DELETED("nested"), 0);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void j() JOIN(_ATTR) = delete("pasted");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void j() JOIN(_ATTR) = delete("pasted");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
