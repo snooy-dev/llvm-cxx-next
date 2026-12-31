@@ -940,7 +940,7 @@ def Flip : SuccessOpcode {
 def Invalid : Opcode {}
 def TryCall : Opcode { let Args = [ArgFunction, ArgTryBlocks]; }
 def PropagateException : Opcode { let Args = [ArgDesc, ArgTryBlocks]; }
-def BeginCatch : SuccessOpcode { let Args = [ArgBool]; }
+def BeginCatch : Opcode { let Args = [ArgVarDecl]; }
 def EndCatch : SuccessOpcode {}
 def Unsupported : Opcode {}
 def Error : Opcode {

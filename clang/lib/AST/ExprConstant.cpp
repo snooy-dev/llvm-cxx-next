@@ -6072,10 +6072,28 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
 }
 
 bool isSupportedExceptionType(QualType Type) {
+  if (Type->isEnumeralType() || Type->isPointerType() ||
+      Type->isMemberPointerType() || Type->isNullPtrType())
+    return true;
   const auto *BT = Type->getAs<BuiltinType>();
   return BT && (BT->isInteger() || BT->getKind() == BuiltinType::Float ||
                 BT->getKind() == BuiltinType::Double ||
                 BT->getKind() == BuiltinType::LongDouble);
+}
+
+bool canInitializeExceptionHandler(const ASTContext &Ctx, QualType Caught,
+                                   QualType Thrown) {
+  // [except.handle] A reference can bind directly to the exception object
+  // for a qualification conversion. Other conversions need a temporary.
+  if (Ctx.hasSimilarType(Caught.getNonReferenceType(), Thrown))
+    return true;
+  if (Caught->isReferenceType())
+    return false;
+
+  // A derived-to-base pointer conversion would need a subobject adjustment.
+  return Thrown->isNullPtrType() || Caught->isVoidPointerType() ||
+         Caught->isFunctionPointerType() ||
+         Caught->isMemberFunctionPointerType();
 }
 
 bool canEvaluateThrow(const LangOptions &LangOpts, const CXXThrowExpr *E) {
@@ -6101,10 +6119,9 @@ bool canPropagateException(const CallExpr *E) {
   return Spec == EST_None || isExplicitThrowExceptionSpec(Spec);
 }
 
-// [except.handle] Match in source order, ignoring top-level cv-qualifiers.
-// A matching reference handler must not be skipped in favor of a later one.
-const CXXCatchStmt *ExceptionScope::findHandler(const ASTContext &Ctx,
-                                                QualType Type,
+// [except.handle] Match in source order, even if the selected handler needs
+// a conversion that we cannot evaluate.
+const CXXCatchStmt *ExceptionScope::findHandler(ASTContext &Ctx, QualType Type,
                                                 unsigned *Selector) const {
   unsigned Index = 0;
   for (auto *Scope = this; Scope; Scope = Scope->Outer) {
@@ -6113,8 +6130,7 @@ const CXXCatchStmt *ExceptionScope::findHandler(const ASTContext &Ctx,
       ++Index;
       const CXXCatchStmt *Handler = Block->getHandler(I);
       QualType Caught = Handler->getCaughtType();
-      if (!Caught.isNull() &&
-          !Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type))
+      if (!Caught.isNull() && !Ctx.handlerCanCatch(Caught, Type))
         continue;
       if (Selector)
         *Selector = Index;
@@ -6274,7 +6290,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       if (!Evaluate(Value, Info, Operand))
         return ESR_Failed;
       // A pointer-to-integer cast can leave an APValue::LValue in Value.
-      if (!Value.isInt() && !Value.isFloat()) {
+      if (Operand->getType()->isIntegralOrEnumerationType() && !Value.isInt()) {
         Info.FFDiag(Operand, diag::note_invalid_subexpr_in_const_expr);
         return ESR_Failed;
       }
@@ -6728,14 +6744,30 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
                                                     Object.getVersion());
     BlockScopeRAII Scope(Info);
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
+      QualType Caught = VD->getType();
+      if (!canInitializeExceptionHandler(Info.Ctx, Caught, Type)) {
+        Info.FFDiag(Handler->getCatchLoc(),
+                    diag::note_invalid_subexpr_in_const_expr);
+        return ESR_Failed;
+      }
       LValue LV;
-      APValue &Param = Info.CurrentCall->createTemporary(VD, VD->getType(),
-                                                         ScopeKind::Block, LV);
-      if (VD->getType()->isReferenceType()) {
-        LV.set(Object);
+      APValue &Param =
+          Info.CurrentCall->createTemporary(VD, Caught, ScopeKind::Block, LV);
+      LV.set(Object);
+      if (Caught->isReferenceType()) {
         LV.moveInto(Param);
+      } else if (Type->isNullPtrType()) {
+        // [conv.lval] A nullptr_t conversion does not read the object.
+        if (Caught->isMemberPointerType())
+          MemberPtr(nullptr).moveInto(Param);
+        else {
+          LV.setNull(Info.Ctx, Caught);
+          LV.moveInto(Param);
+        }
       } else {
-        Param = Value;
+        OpaqueValueExpr Conv(Handler->getCatchLoc(), Type, VK_PRValue);
+        if (!handleLValueToRValueConversion(Info, &Conv, Type, LV, Param))
+          return ESR_Failed;
       }
     }
     llvm::SaveAndRestore Previous(Info.HandledException, Object);
