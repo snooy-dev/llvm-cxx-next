@@ -1865,11 +1865,14 @@ private:
 
     // In A...[I] && n < 1, the comparison rules out a declarator. Wait until
     // we can distinguish the comparison from a template-id in T...[I] *f<U>().
-    if (IsCpp && Tok->is(TT_BinaryOperator) && Tok->isNot(tok::equal) && Prev &&
-        Prev->endsSequence(tok::identifier, TT_PointerOrReference,
-                           tok::r_square)) {
+    if (IsCpp && Prev && Prev->is(tok::identifier) && Tok->isNot(tok::equal) &&
+        Tok->isOneOf(TT_BinaryOperator, TT_TrailingUnaryOperator,
+                     tok::question)) {
       auto *Op = Prev->getPreviousNonComment();
-      if (!Op->isTypeFinalized() &&
+      if (Op && Op->is(tok::l_paren))
+        Op = Op->getPreviousNonComment();
+      if (Op && Op->endsSequence(TT_PointerOrReference, tok::r_square) &&
+          !Op->isTypeFinalized() &&
           Op->getPreviousNonComment()->closesPackIndex()) {
         Op->setType(TT_BinaryOperator);
       }

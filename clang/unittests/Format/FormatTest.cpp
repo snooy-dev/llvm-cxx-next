@@ -13430,6 +13430,9 @@ TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
                              "  A...[0] && n > 1;\n"
                              "  A...[0] && n <= 1;\n"
                              "  A...[0] && n >= 1;\n"
+                             "  A...[0] & (n + 1);\n"
+                             "  A...[0] && n ? 2 : 3;\n"
+                             "  A...[0] && n++;\n"
                              "}";
   verifyFormat(Code);
   verifyGoogleFormat(Code);
