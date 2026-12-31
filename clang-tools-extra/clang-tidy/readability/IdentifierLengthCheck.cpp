@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "IdentifierLengthCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/DeclRefExprUtils.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 
@@ -141,7 +142,7 @@ void IdentifierLengthCheck::check(const MatchFinder::MatchResult &Result) {
   const auto WarnIfTooShort = [&](const ValueDecl *Var, unsigned MinNameLength,
                                   const llvm::Regex &IgnoredNames,
                                   unsigned VarKind) {
-    if (!Var->getIdentifier())
+    if (!Var->getIdentifier() || utils::isNameIndependent(*Var, getLangOpts()))
       return;
 
     const StringRef VarName = Var->getName();

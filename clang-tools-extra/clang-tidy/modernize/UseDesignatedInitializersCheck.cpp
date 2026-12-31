@@ -49,16 +49,14 @@ static unsigned getNumberOfDesignated(const InitListExpr *SyntacticInitList) {
 namespace {
 
 struct Designators {
-  Designators(const InitListExpr *InitList) : InitList(InitList) {
+  Designators(const InitListExpr *InitList, Preprocessor *PP)
+      : Names(utils::getUnwrittenDesignators(InitList, PP)) {
     assert(InitList->isSyntacticForm());
   }
 
-  unsigned size() { return getCached().size(); }
-
-  std::optional<StringRef> operator[](const SourceLocation &Location) {
-    const auto &Designators = getCached();
-    const auto Result = Designators.find(Location);
-    if (Result == Designators.end())
+  std::optional<StringRef> operator[](const SourceLocation &Location) const {
+    const auto Result = Names.find(Location);
+    if (Result == Names.end())
       return {};
     const StringRef Designator = Result->getSecond();
     return (Designator.front() == '.' ? Designator.substr(1) : Designator)
@@ -67,16 +65,7 @@ struct Designators {
   }
 
 private:
-  using LocationToNameMap = llvm::DenseMap<SourceLocation, std::string>;
-
-  std::optional<LocationToNameMap> CachedDesignators;
-  const InitListExpr *InitList;
-
-  LocationToNameMap &getCached() {
-    return CachedDesignators ? *CachedDesignators
-                             : CachedDesignators.emplace(
-                                   utils::getUnwrittenDesignators(InitList));
-  }
+  llvm::DenseMap<SourceLocation, std::string> Names;
 };
 
 AST_MATCHER(CXXRecordDecl, isAggregate) {
@@ -139,10 +128,14 @@ void UseDesignatedInitializersCheck::check(
   const auto *SyntacticInitList = InitList->getSyntacticForm();
   if (!SyntacticInitList)
     return;
-  Designators Designators{SyntacticInitList};
+  Designators Designators{SyntacticInitList, PP};
   const unsigned NumberOfDesignated = getNumberOfDesignated(SyntacticInitList);
-  if (SyntacticInitList->getNumInits() - NumberOfDesignated >
-      Designators.size())
+  // Implicit default initializers can contribute extra entries to the map.
+  // Check each written initializer before proposing a partial conversion.
+  if (llvm::any_of(*SyntacticInitList, [&](const Stmt *Init) {
+        return !Init || (!isa<DesignatedInitExpr>(Init) &&
+                         !Designators[Init->getBeginLoc()]);
+      }))
     return;
 
   // If the whole initializer list is un-designated, issue only one warning and

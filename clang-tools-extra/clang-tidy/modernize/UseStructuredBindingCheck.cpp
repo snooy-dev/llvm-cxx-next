@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "UseStructuredBindingCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/DeclRefExprUtils.h"
 #include "clang/Lex/Lexer.h"
 
@@ -328,6 +329,19 @@ static std::optional<TransferType> getTransferType(const ASTContext &Ctx,
 void UseStructuredBindingCheck::check(const MatchFinder::MatchResult &Result) {
   const auto *FirstVar = Result.Nodes.getNodeAs<VarDecl>(FirstVarDeclName);
   const auto *SecondVar = Result.Nodes.getNodeAs<VarDecl>(SecondVarDeclName);
+  const auto *Tie =
+      Result.Nodes.getNodeAs<CXXOperatorCallExpr>(StdTieAssignStmtName);
+
+  for (const VarDecl *Var : {FirstVar, SecondVar}) {
+    // Replacing std::tie also removes assignments to the placeholders.
+    if (Tie && utils::isNameIndependent(*Var, getLangOpts()))
+      return;
+    if (Var->needsDestruction(*Result.Context) ||
+        (Var->hasInit() &&
+         Var->getInit()->HasSideEffects(*Result.Context,
+                                        /*IncludePossibleEffects=*/!Tie)))
+      return;
+  }
 
   const auto *BeginDS = Result.Nodes.getNodeAs<DeclStmt>(BeginDeclStmtName);
   const auto *EndDS = Result.Nodes.getNodeAs<DeclStmt>(EndDeclStmtName);
@@ -362,9 +376,8 @@ void UseStructuredBindingCheck::check(const MatchFinder::MatchResult &Result) {
                SourceRange{BeginDS->getBeginLoc(), EndDS->getEndLoc()});
   };
 
-  if (const auto *COCE =
-          Result.Nodes.getNodeAs<CXXOperatorCallExpr>(StdTieAssignStmtName)) {
-    DiagAndFix(COCE->getBeginLoc(),
+  if (Tie) {
+    DiagAndFix(Tie->getBeginLoc(),
                Result.Nodes.getNodeAs<Expr>(StdTieExprName)->getSourceRange());
     return;
   }

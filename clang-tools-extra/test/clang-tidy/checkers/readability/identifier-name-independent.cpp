@@ -48,6 +48,12 @@ void repeated() {
   try {} catch (int _) {}
 }
 
+#define SHARED(name) void shared(int name) { { int name = 1; int name = 2; } }
+SHARED(_)
+// CHECK-MESSAGES: :[[@LINE-1]]:8: warning: invalid case style for parameter '_'; cannot be fixed automatically [readability-identifier-naming]
+// CHECK-MESSAGES: :[[@LINE-2]]:8: warning: parameter name '_' is too short, expected at least 3 characters [readability-identifier-length]
+// CHECK-FIXES: SHARED(_)
+
 void ordinary(int _) {
   // CHECK-MESSAGES: :[[@LINE-1]]:19: warning: invalid case style for parameter '_' [readability-identifier-naming]
   // CHECK-MESSAGES: :[[@LINE-2]]:19: warning: parameter name '_' is too short, expected at least 3 characters [readability-identifier-length]

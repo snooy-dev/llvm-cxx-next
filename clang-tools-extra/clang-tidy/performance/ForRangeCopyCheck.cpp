@@ -7,12 +7,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "ForRangeCopyCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/FixItHintUtils.h"
 #include "../utils/Matchers.h"
 #include "../utils/OptionsUtils.h"
 #include "../utils/TypeTraits.h"
 #include "clang/Analysis/Analyses/ExprMutationAnalyzer.h"
 #include "clang/Basic/Diagnostic.h"
+#include "llvm/ADT/STLExtras.h"
 #include <optional>
 
 using namespace clang::ast_matchers;
@@ -64,6 +66,19 @@ void ForRangeCopyCheck::check(const MatchFinder::MatchResult &Result) {
   // Ignore code in macros since we can't place the fixes correctly.
   if (Var->getBeginLoc().isMacroID())
     return;
+
+  // A name-independent loop variable may be copied for its side effects.
+  const auto IsUnusedPlaceholder = [this](const NamedDecl *D) {
+    return utils::isNameIndependent(*D, getLangOpts()) && !D->isReferenced();
+  };
+  if (const auto *Decomp = dyn_cast<DecompositionDecl>(Var)) {
+    if (!Decomp->bindings().empty() &&
+        llvm::all_of(Decomp->bindings(), IsUnusedPlaceholder))
+      return;
+  } else if (IsUnusedPlaceholder(Var)) {
+    return;
+  }
+
   if (handleConstValueCopy(*Var, *Result.Context))
     return;
   const auto *ForRange = Result.Nodes.getNodeAs<CXXForRangeStmt>("forRange");

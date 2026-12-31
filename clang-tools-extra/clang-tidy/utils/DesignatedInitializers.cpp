@@ -14,6 +14,7 @@
 #include "DesignatedInitializers.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/Type.h"
+#include "clang/Lex/Preprocessor.h"
 #include "llvm/ADT/ScopeExit.h"
 
 namespace clang::tidy::utils {
@@ -26,6 +27,26 @@ static inline bool isReservedName(StringRef Name) {
 }
 
 namespace {
+
+bool canDesignate(const FieldDecl &Field, const IdentifierInfo *II,
+                  SourceLocation Loc, Preprocessor &PP) {
+  if (const auto *MI = PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo())
+    if (MI->isObjectLike())
+      return false;
+  if (!II->isPlaceholder() || !PP.getLangOpts().CPlusPlus)
+    return true;
+
+  // Lookup also sees omitted fields and members of anonymous unions.
+  const DeclContext *DC = Field.getParent();
+  while (const auto *RD = dyn_cast<RecordDecl>(DC)) {
+    if (!RD->isAnonymousStructOrUnion())
+      break;
+    DC = RD->getParent();
+  }
+  return llvm::count_if(DC->lookup(II), [](const NamedDecl *D) {
+           return isa<FieldDecl, IndirectFieldDecl>(D);
+         }) == 1;
+}
 
 // Helper class to iterate over the designator names of an aggregate type.
 //
@@ -69,7 +90,8 @@ public:
   }
   // Print the designator to Out.
   // Returns false if we could not produce a designator for this element.
-  bool append(std::string &Out, bool ForSubobject) {
+  bool append(std::string &Out, bool ForSubobject, Preprocessor *PP,
+              SourceLocation Loc) {
     if (IsArray) {
       Out.push_back('[');
       Out.append(std::to_string(Index));
@@ -80,8 +102,11 @@ public:
       return false; // Bases can't be designated. Should we make one up?
     if (FieldsIt != FieldsEnd) {
       StringRef FieldName;
-      if (const IdentifierInfo *II = FieldsIt->getIdentifier())
+      if (const IdentifierInfo *II = FieldsIt->getIdentifier()) {
+        if (PP && !canDesignate(**FieldsIt, II, Loc, *PP))
+          return false;
         FieldName = II->getName();
+      }
 
       // For certain objects, their subobjects may be named directly.
       if (ForSubobject &&
@@ -130,7 +155,7 @@ private:
 // Recursion with Prefix='.b' and Sem = {3, ImplicitValue} produces '.b.x:'.
 static void collectDesignators(const InitListExpr *Sem,
                                llvm::DenseMap<SourceLocation, std::string> &Out,
-                               std::string &Prefix) {
+                               std::string &Prefix, Preprocessor *PP) {
   if (!Sem || Sem->isTransparent())
     return;
   assert(Sem->isSemanticForm());
@@ -154,13 +179,14 @@ static void collectDesignators(const InitListExpr *Sem,
     if (BraceElidedSubobject && BraceElidedSubobject->isExplicit())
       BraceElidedSubobject = nullptr; // there were braces!
 
-    if (!Fields.append(Prefix, BraceElidedSubobject != nullptr))
+    if (!Fields.append(Prefix, BraceElidedSubobject != nullptr, PP,
+                       Init->getBeginLoc()))
       continue; // no designator available for this subobject
     if (BraceElidedSubobject) {
       // If the braces were elided, this aggregate subobject is initialized
       // inline in the same syntactic list.
       // Descend into the semantic list describing the subobject.
-      collectDesignators(BraceElidedSubobject, Out, Prefix);
+      collectDesignators(BraceElidedSubobject, Out, Prefix, PP);
       continue;
     }
     Out.try_emplace(Init->getBeginLoc(), Prefix);
@@ -168,13 +194,13 @@ static void collectDesignators(const InitListExpr *Sem,
 }
 
 llvm::DenseMap<SourceLocation, std::string>
-getUnwrittenDesignators(const InitListExpr *Syn) {
+getUnwrittenDesignators(const InitListExpr *Syn, Preprocessor *PP) {
   // Traverse the semantic form to find the designators.
   // We use their SourceLocation to correlate with the syntactic form later.
   llvm::DenseMap<SourceLocation, std::string> Designators;
   std::string EmptyPrefix;
   collectDesignators(Syn->isSemanticForm() ? Syn : Syn->getSemanticForm(),
-                     Designators, EmptyPrefix);
+                     Designators, EmptyPrefix, PP);
   return Designators;
 }
 
