@@ -536,6 +536,11 @@ class CFGBuilder {
   // Current position in local scope.
   LocalScope::const_iterator ScopePos;
 
+  // [class.temporary] An expansion can extend the lifetimes of temporaries
+  // other than the object to which the range reference binds.
+  llvm::SmallPtrSet<const VarDecl *, 2> ExpansionRanges;
+  const VarDecl *DestroyingRange = nullptr;
+
   // LabelMap records the mapping from Label expressions to their jump targets.
   using LabelMapTy = llvm::DenseMap<LabelDecl *, JumpTarget>;
   LabelMapTy LabelMap;
@@ -735,7 +740,8 @@ private:
   // Visitors to walk an AST and generate destructors of temporaries in
   // full expression.
   CFGBlock *VisitForTemporaries(Stmt *E, bool ExternallyDestructed,
-                                TempDtorContext &Context);
+                                TempDtorContext &Context,
+                                const MaterializeTemporaryExpr *MTE = nullptr);
   CFGBlock *VisitChildrenForTemporaries(Stmt *E, bool ExternallyDestructed,
                                         TempDtorContext &Context);
   CFGBlock *VisitBinaryOperatorForTemporaries(BinaryOperator *E,
@@ -744,11 +750,11 @@ private:
   CFGBlock *VisitCXXOperatorCallExprForTemporaryDtors(CXXOperatorCallExpr *E,
                                                       TempDtorContext &Context);
   CFGBlock *VisitCXXBindTemporaryExprForTemporaryDtors(
-      CXXBindTemporaryExpr *E, bool ExternallyDestructed, TempDtorContext &Context);
-  CFGBlock *
-  VisitConditionalOperatorForTemporaries(AbstractConditionalOperator *E,
-                                         bool ExternallyDestructed,
-                                         TempDtorContext &Context);
+      CXXBindTemporaryExpr *E, bool ExternallyDestructed,
+      TempDtorContext &Context, const MaterializeTemporaryExpr *MTE);
+  CFGBlock *VisitConditionalOperatorForTemporaries(
+      AbstractConditionalOperator *E, bool ExternallyDestructed,
+      TempDtorContext &Context, const MaterializeTemporaryExpr *MTE);
   void InsertTempDecisionBlock(const TempDtorContext &Context,
                                CFGBlock *FalseSucc = nullptr);
 
@@ -918,8 +924,9 @@ private:
     B->appendStmt(ME, cfg->getBumpVectorContext());
   }
 
-  void appendTemporaryDtor(CFGBlock *B, CXXBindTemporaryExpr *E) {
-    B->appendTemporaryDtor(E, cfg->getBumpVectorContext());
+  void appendTemporaryDtor(CFGBlock *B, CXXBindTemporaryExpr *E,
+                           const MaterializeTemporaryExpr *MTE) {
+    B->appendTemporaryDtor(E, cfg->getBumpVectorContext(), MTE);
   }
 
   void appendAutomaticObjDtor(CFGBlock *B, VarDecl *VD, Stmt *S) {
@@ -1899,8 +1906,8 @@ CFGBlock *CFGBuilder::addInitializer(CXXCtorInitializer *I) {
 
 /// Retrieve the type of the temporary object whose lifetime was
 /// extended by a local reference with the given initializer.
-static QualType getReferenceInitTemporaryType(const Expr *Init,
-                                              bool *FoundMTE = nullptr) {
+static QualType getReferenceInitTemporaryType(
+    const Expr *Init, const MaterializeTemporaryExpr **FoundMTE = nullptr) {
   while (true) {
     // Skip parentheses.
     Init = Init->IgnoreParens();
@@ -1916,7 +1923,7 @@ static QualType getReferenceInitTemporaryType(const Expr *Init,
           = dyn_cast<MaterializeTemporaryExpr>(Init)) {
       Init = MTE->getSubExpr();
       if (FoundMTE)
-        *FoundMTE = true;
+        *FoundMTE = MTE;
       continue;
     }
 
@@ -2020,6 +2027,11 @@ void CFGBuilder::addAutomaticObjDestruction(
     // non-trivial destructors and trivial objects.
     if (BuildOpts.AddLifetime)
       appendLifetimeEnds(Block, VD, S);
+    if (ExpansionRanges.contains(VD)) {
+      SaveAndRestore<const VarDecl *> SaveRange(DestroyingRange, VD);
+      TempDtorContext Context;
+      VisitForTemporaries(VD->getInit(), true, Context);
+    }
     if (BuildOpts.AddImplicitDtors && !hasTrivialDestructor(VD))
       appendAutomaticObjDtor(Block, VD, S);
     if (VD->hasAttr<CleanupAttr>())
@@ -2212,9 +2224,19 @@ LocalScope* CFGBuilder::addLocalScopeForDeclStmt(DeclStmt *DS,
       !BuildOpts.AddScopes)
     return Scope;
 
-  for (auto *DI : DS->decls())
-    if (VarDecl *VD = dyn_cast<VarDecl>(DI))
-      Scope = addLocalScopeForVarDecl(VD, Scope);
+  for (auto *DI : DS->decls()) {
+    auto *VD = dyn_cast<VarDecl>(DI);
+    if (!VD)
+      continue;
+    Scope = addLocalScopeForVarDecl(VD, Scope);
+
+    // VisitDeclSubExpr initializes the holding variables after the
+    // decomposition, so destroy them first in reverse binding order.
+    if (const auto *DD = dyn_cast<DecompositionDecl>(VD))
+      for (auto *BD : DD->flat_bindings())
+        if (auto *HoldingVar = BD->getHoldingVar())
+          Scope = addLocalScopeForVarDecl(HoldingVar, Scope);
+  }
   return Scope;
 }
 
@@ -2243,7 +2265,7 @@ bool CFGBuilder::hasTrivialDestructor(const VarDecl *VD) const {
     }
 
     // Lifetime-extending a temporary?
-    bool FoundMTE = false;
+    const MaterializeTemporaryExpr *FoundMTE = nullptr;
     QT = getReferenceInitTemporaryType(Init, &FoundMTE);
     if (!FoundMTE)
       return true;
@@ -2281,7 +2303,7 @@ LocalScope* CFGBuilder::addLocalScopeForVarDecl(VarDecl *VD,
     return Scope;
 
   if (!BuildOpts.AddLifetime && !BuildOpts.AddScopes &&
-      !needsAutomaticDestruction(VD)) {
+      !needsAutomaticDestruction(VD) && !ExpansionRanges.contains(VD)) {
     assert(BuildOpts.AddImplicitDtors);
     return Scope;
   }
@@ -3407,8 +3429,10 @@ CFGBlock *CFGBuilder::VisitReturnStmt(Stmt *S) {
   //       block will be able to report such dead blocks.
   assert(isa<ReturnStmt>(S) || isa<CoreturnStmt>(S));
 
-  // Create the new block.
+  // Conditional cleanups can move Block to a decision point. Keep the
+  // tail of the cleanup sequence for the edge to the function exit.
   Block = createBlock(false);
+  CFGBlock *CleanupTail = Block;
 
   addAutomaticObjHandling(ScopePos, LocalScope::const_iterator(), S);
 
@@ -3417,13 +3441,17 @@ CFGBlock *CFGBuilder::VisitReturnStmt(Stmt *S) {
         ConstructionContextLayer::create(cfg->getBumpVectorContext(), R),
         R->getRetValue());
 
-  // If the one of the destructors does not return, we already have the Exit
-  // block as a successor.
+  // A noreturn destructor already has an edge to the exit.
   if (!Block->hasNoReturnElement())
-    addSuccessor(Block, &cfg->getExit());
+    addSuccessor(CleanupTail, &cfg->getExit());
 
-  // Add the return statement to the block.
-  appendStmt(Block, S);
+  // Fallthrough analysis looks for the return in the exit predecessor.
+  // If every cleanup path sinks, the tail is unreachable, but the return
+  // itself still executes. Evaluate the operand at the entry in either case.
+  CFGBlock *ReturnBlock = CleanupTail;
+  if (Block != CleanupTail && Block->isInevitablySinking())
+    ReturnBlock = Block;
+  appendStmt(ReturnBlock, S);
 
   // Visit children
   if (ReturnStmt *RS = dyn_cast<ReturnStmt>(S)) {
@@ -4880,6 +4908,20 @@ CFGBlock *CFGBuilder::VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S) {
   // [stmt.expand] The preamble encloses all instantiations and runs even
   // when the expansion is empty.
   SaveAndRestore save_scope_pos(ScopePos);
+  if (S->shouldApplyLifetimeExtensionToPreamble() &&
+      BuildOpts.AddImplicitDtors && BuildOpts.AddTemporaryDtors) {
+    // Use the instantiated preamble, which can differ from the pattern in
+    // a nested expansion. An optional init-statement precedes either the
+    // decomposition or the pair of range and begin declarations.
+    auto Preamble = S->getPreambleStmts();
+    auto *Range =
+        cast<VarDecl>(cast<DeclStmt>(Preamble.back())->getSingleDecl());
+    if (!isa<DecompositionDecl>(Range))
+      Range = cast<VarDecl>(
+          cast<DeclStmt>(Preamble.drop_back().back())->getSingleDecl());
+    if (isa<ExprWithCleanups>(Range->getInit()->IgnoreParens()))
+      ExpansionRanges.insert(Range);
+  }
   for (Stmt *Init : S->getPreambleStmts())
     addLocalScopeForStmt(Init);
   addAutomaticObjHandling(ScopePos, save_scope_pos.get(), S);
@@ -5194,7 +5236,8 @@ CFGBlock *CFGBuilder::VisitIndirectGotoStmt(IndirectGotoStmt *I) {
 }
 
 CFGBlock *CFGBuilder::VisitForTemporaries(Stmt *E, bool ExternallyDestructed,
-                                          TempDtorContext &Context) {
+                                          TempDtorContext &Context,
+                                          const MaterializeTemporaryExpr *MTE) {
 
 tryAgain:
   if (!E) {
@@ -5219,12 +5262,13 @@ tryAgain:
 
     case Stmt::CXXBindTemporaryExprClass:
       return VisitCXXBindTemporaryExprForTemporaryDtors(
-          cast<CXXBindTemporaryExpr>(E), ExternallyDestructed, Context);
+          cast<CXXBindTemporaryExpr>(E), ExternallyDestructed, Context, MTE);
 
     case Stmt::BinaryConditionalOperatorClass:
     case Stmt::ConditionalOperatorClass:
       return VisitConditionalOperatorForTemporaries(
-          cast<AbstractConditionalOperator>(E), ExternallyDestructed, Context);
+          cast<AbstractConditionalOperator>(E), ExternallyDestructed, Context,
+          MTE);
 
     case Stmt::ImplicitCastExprClass:
       // For implicit cast we want ExternallyDestructed to be passed further.
@@ -5254,10 +5298,18 @@ tryAgain:
     }
 
     case Stmt::MaterializeTemporaryExprClass: {
-      const MaterializeTemporaryExpr* MTE = cast<MaterializeTemporaryExpr>(E);
-      ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
+      MTE = cast<MaterializeTemporaryExpr>(E);
+      ExternallyDestructed = MTE->getStorageDuration() != SD_FullExpression;
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
+      if (DestroyingRange) {
+        // Direct bindings already have a CFGAutomaticObjDtor. Only replay
+        // the other temporaries extended by this expansion initializer.
+        const MaterializeTemporaryExpr *Direct = nullptr;
+        getReferenceInitTemporaryType(DestroyingRange->getInit(), &Direct);
+        ExternallyDestructed =
+            MTE == Direct || MTE->getExtendingDecl() != DestroyingRange;
+      }
       // A destructuring expansion can materialize an initializer that already
       // has its own cleanup wrapper. VisitMaterializeTemporaryExpr processes
       // those cleanups once, with the materialized object's storage duration.
@@ -5408,10 +5460,13 @@ CFGBlock *CFGBuilder::VisitCXXOperatorCallExprForTemporaryDtors(
 }
 
 CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
-    CXXBindTemporaryExpr *E, bool ExternallyDestructed, TempDtorContext &Context) {
+    CXXBindTemporaryExpr *E, bool ExternallyDestructed,
+    TempDtorContext &Context, const MaterializeTemporaryExpr *MTE) {
   // First add destructors for temporaries in subexpression.
   // Because VisitCXXBindTemporaryExpr calls setDestructed:
   CFGBlock *B = VisitForTemporaries(E->getSubExpr(), true, Context);
+  if (DestroyingRange && (!MTE || !E->getType()->isRecordType()))
+    return B;
   if (!ExternallyDestructed && BuildOpts.AddImplicitDtors &&
       BuildOpts.AddTemporaryDtors) {
     // If lifetime of temporary is not prolonged (by assigning to constant
@@ -5437,7 +5492,12 @@ CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
     if (Context.needsTempDtorBranch()) {
       Context.setDecisionPoint(Succ, E);
     }
-    appendTemporaryDtor(Block, E);
+    // A constructor normally supplies the target. Aggregates without a
+    // constructor and lifetime-extended arguments need the materialization.
+    if (!DestroyingRange &&
+        (!E->getType()->isRecordType() || !isa<InitListExpr>(E->getSubExpr())))
+      MTE = nullptr;
+    appendTemporaryDtor(Block, E, MTE);
     B = Block;
   }
   return B;
@@ -5461,7 +5521,7 @@ void CFGBuilder::InsertTempDecisionBlock(const TempDtorContext &Context,
 
 CFGBlock *CFGBuilder::VisitConditionalOperatorForTemporaries(
     AbstractConditionalOperator *E, bool ExternallyDestructed,
-    TempDtorContext &Context) {
+    TempDtorContext &Context, const MaterializeTemporaryExpr *MTE) {
   VisitForTemporaries(E->getCond(), false, Context);
   CFGBlock *ConditionBlock = Block;
   CFGBlock *ConditionSucc = Succ;
@@ -5471,22 +5531,32 @@ CFGBlock *CFGBuilder::VisitConditionalOperatorForTemporaries(
 
   TempDtorContext TrueContext(
       bothKnownTrue(Context.KnownExecuted, ConditionVal));
-  VisitForTemporaries(E->getTrueExpr(), ExternallyDestructed, TrueContext);
-  CFGBlock *TrueBlock = Block;
+  // The selected arm produces the materialized result, not the condition.
+  VisitForTemporaries(E->getTrueExpr(), ExternallyDestructed, TrueContext, MTE);
 
-  Block = ConditionBlock;
-  Succ = ConditionSucc;
+  // A nested decision can have cleanups without a direct binding in this
+  // arm. Keep its entry as the continuation for the other arm. If the whole
+  // conditional can be skipped, each arm needs its own construction test.
+  CFGBlock *TrueBlock = nullptr;
+  if (TrueContext.TerminatorExpr && !Context.needsTempDtorBranch()) {
+    TrueBlock = Block;
+    Block = ConditionBlock;
+    Succ = ConditionSucc;
+  } else {
+    InsertTempDecisionBlock(TrueContext);
+  }
+
   TempDtorContext FalseContext(
       bothKnownTrue(Context.KnownExecuted, NegatedVal));
-  VisitForTemporaries(E->getFalseExpr(), ExternallyDestructed, FalseContext);
+  VisitForTemporaries(E->getFalseExpr(), ExternallyDestructed, FalseContext,
+                      MTE);
 
-  if (TrueContext.TerminatorExpr && FalseContext.TerminatorExpr) {
-    InsertTempDecisionBlock(FalseContext, TrueBlock);
-  } else if (TrueContext.TerminatorExpr) {
+  if (TrueBlock && !FalseContext.TerminatorExpr) {
+    CFGBlock *FalseBlock = Block;
     Block = TrueBlock;
-    InsertTempDecisionBlock(TrueContext);
+    InsertTempDecisionBlock(TrueContext, FalseBlock);
   } else {
-    InsertTempDecisionBlock(FalseContext);
+    InsertTempDecisionBlock(FalseContext, TrueBlock);
   }
   if (BuildOpts.AddLifetime) {
     Context.CollectedMTEs.append(TrueContext.CollectedMTEs);

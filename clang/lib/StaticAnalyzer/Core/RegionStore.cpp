@@ -14,6 +14,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/AST/APValue.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/CharUnits.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
@@ -2060,6 +2061,45 @@ static std::optional<SVal> getDerivedSymbolForBinding(
   return std::nullopt;
 }
 
+// Use the evaluated object so that default member initializers, base
+// subobjects and implicit array elements are accounted for.
+static const llvm::APSInt *
+getConstexprArrayFieldElement(const FieldRegion *FR, const ElementRegion *ER,
+                              const ASTContext &Ctx) {
+  const auto *VR = dyn_cast<VarRegion>(FR->getSuperRegion());
+  if (!VR || !VR->getDecl()->isConstexpr() ||
+      !VR->getDecl()->hasGlobalStorage() ||
+      VR->getValueType().isVolatileQualified())
+    return nullptr;
+
+  const FieldDecl *FD = FR->getDecl();
+  if (FD->isMutable() ||
+      !declaresSameEntity(FD->getParent(),
+                          VR->getValueType()->getAsRecordDecl()))
+    return nullptr;
+
+  const auto *AT = Ctx.getAsConstantArrayType(FD->getType());
+  if (!AT || AT->getElementType().isVolatileQualified() ||
+      !Ctx.hasSameUnqualifiedType(AT->getElementType(), ER->getElementType()))
+    return nullptr;
+
+  const APValue *Value = VR->getDecl()->getEvaluatedValue();
+  if (!Value || !Value->isStruct())
+    return nullptr;
+
+  const APValue &Array = Value->getStructField(FD->getFieldIndex());
+  const llvm::APSInt *Index = ER->getIndex().getAsInteger();
+  if (!Array.isArray() || !Index || Index->isNegative() ||
+      Index->getLimitedValue() >= Array.getArraySize())
+    return nullptr;
+
+  unsigned I = Index->getZExtValue();
+  const APValue &Element = I < Array.getArrayInitializedElts()
+                               ? Array.getArrayInitializedElt(I)
+                               : Array.getArrayFiller();
+  return Element.isInt() ? &Element.getInt() : nullptr;
+}
+
 SVal RegionStoreManager::getBindingForElement(RegionBindingsConstRef B,
                                               const ElementRegion* R) {
   // Check if the region has a binding.
@@ -2086,6 +2126,9 @@ SVal RegionStoreManager::getBindingForElement(RegionBindingsConstRef B,
   } else if (isa<ElementRegion, VarRegion>(superR)) {
     if (std::optional<SVal> V = getConstantValFromConstArrayInitializer(B, R))
       return *V;
+  } else if (const auto *FR = dyn_cast<FieldRegion>(superR)) {
+    if (const llvm::APSInt *V = getConstexprArrayFieldElement(FR, R, Ctx))
+      return svalBuilder.makeIntVal(*V);
   }
 
   // Check for loads from a code text region.  For such loads, just give up.

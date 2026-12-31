@@ -184,6 +184,10 @@ static const Expr *LookThroughExpr(const Expr *E) {
       E = BTE->getSubExpr();
       continue;
     }
+    if (const auto *Subst = dyn_cast<SubstNonTypeTemplateParmExpr>(E)) {
+      E = Subst->getReplacement();
+      continue;
+    }
     if (const auto *PIE = dyn_cast<PackIndexingExpr>(E);
         PIE && !PIE->isInstantiationDependent()) {
       E = PIE->getSelectedExpr();
@@ -512,6 +516,12 @@ LiveVariablesImpl::runOnBlock(const CFGBlock *block,
     if (std::optional<CFGAutomaticObjDtor> Dtor =
             elem.getAs<CFGAutomaticObjDtor>()) {
       val.liveDecls = DSetFact.add(val.liveDecls, Dtor->getVarDecl());
+      continue;
+    }
+
+    if (auto Dtor = elem.getAs<CFGTemporaryDtor>()) {
+      if (const auto *MTE = Dtor->getMaterializedTemporaryExpr())
+        val.liveExprs = ESetFact.add(val.liveExprs, MTE);
       continue;
     }
 

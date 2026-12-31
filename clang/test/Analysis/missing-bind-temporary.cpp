@@ -87,7 +87,7 @@ void bar() {
 namespace variant_2 {
 // Making field 'a' in class 'B' public turns the class into an aggregate.
 // In this case there is no constructor at {} - only an aggregate
-// initialization. Aggregate initialization is unsupported for now.
+// initialization. The materialization supplies the destructor target.
 
 class A {
 public:
@@ -123,8 +123,7 @@ template <typename T> void foo(T) {
 void bar() {
   global = 0;
   foo(1);
-  // FIXME: Should be TRUE, i.e. we should call (and inline) two destructors.
-  clang_analyzer_eval(global == 2); // expected-warning{{UNKNOWN}}
+  clang_analyzer_eval(global == 2); // expected-warning{{TRUE}}
 }
 
 } // end namespace variant_2
