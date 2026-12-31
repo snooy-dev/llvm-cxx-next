@@ -75,6 +75,29 @@ void targets() {
   static_assert(sp == &sx);
 }
 
+constexpr bool whole_array() {
+  constexpr int a[] = {1, 2};
+  constexpr auto p = &a + 1;
+  static_assert(p - &a == 1 && p != &a);
+  constexpr auto &r = p[-1];
+  static_assert(&r == &a && r[1] == 2);
+  return p - &a == 1 && &p[-1] == &a;
+}
+static_assert(whole_array());
+
+void array_bounds() {
+  int a[2]; // expected-note {{declared here}}
+  constexpr auto p = &a + 1;
+  constexpr auto &r = p[-1];
+  static_assert(&r == &a && &*(p - 1) == &a);
+  constexpr auto &bad = (&a)[1];
+  // expected-error@-1 {{constexpr variable 'bad' must be initialized by a constant expression}}
+  // expected-note@-2 {{dereferenced pointer past the end of 'a' is not a constant expression}}
+  constexpr auto beyond = &(&a)[2];
+  // expected-error@-1 {{constexpr variable 'beyond' must be initialized by a constant expression}}
+  // expected-note@-2 {{cannot refer to element 2 of non-array object in a constant expression}}
+}
+
 void invalid(int n, int &arg) { // expected-note {{declared here}} bc-note {{declared here}}
   int x = 5; // expected-note 3 {{declared here}}
   constexpr int *p = &x;
