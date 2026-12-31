@@ -2305,15 +2305,17 @@ bool BeginCatch(InterpState &S, CodePtr OpPC, const VarDecl *VD) {
     return true;
   }
 
+  // [conv.lval] A nullptr_t conversion does not read the object.
+  bool FromNullPtr = Thrown->isNullPtrType();
   Pointer Ptr(Object);
-  if (!CheckLoad(S, OpPC, Ptr))
+  if (!FromNullPtr && !CheckLoad(S, OpPC, Ptr))
     return false;
 
   // Convert null pointers to the handler's representation without changing
   // the original exception object, which a rethrow may still use.
-  if (Thrown->isNullPtrType() && Caught->isMemberPointerType())
+  if (FromNullPtr && Caught->isMemberPointerType())
     return Null<PT_MemberPtr>(S, 0, Caught.getTypePtr());
-  if (Caught->isPointerType() && Ptr.deref<Pointer>().isZero())
+  if (FromNullPtr || (Caught->isPointerType() && Ptr.deref<Pointer>().isZero()))
     return Null<PT_Ptr>(S, S.getASTContext().getTargetNullPointerValue(Caught),
                         Caught.getTypePtr());
 

@@ -6753,16 +6753,21 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       LValue LV;
       APValue &Param =
           Info.CurrentCall->createTemporary(VD, Caught, ScopeKind::Block, LV);
+      LV.set(Object);
       if (Caught->isReferenceType()) {
-        LV.set(Object);
         LV.moveInto(Param);
-      } else if (Type->isNullPtrType() && Caught->isPointerType()) {
-        LV.setNull(Info.Ctx, Caught);
-        LV.moveInto(Param);
-      } else if (Type->isNullPtrType() && Caught->isMemberPointerType()) {
-        MemberPtr(nullptr).moveInto(Param);
+      } else if (Type->isNullPtrType()) {
+        // [conv.lval] A nullptr_t conversion does not read the object.
+        if (Caught->isMemberPointerType())
+          MemberPtr(nullptr).moveInto(Param);
+        else {
+          LV.setNull(Info.Ctx, Caught);
+          LV.moveInto(Param);
+        }
       } else {
-        Param = Value;
+        OpaqueValueExpr Conv(Handler->getCatchLoc(), Type, VK_PRValue);
+        if (!handleLValueToRValueConversion(Info, &Conv, Type, LV, Param))
+          return ESR_Failed;
       }
     }
     llvm::SaveAndRestore Previous(Info.HandledException, Object);
