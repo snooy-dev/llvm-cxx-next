@@ -13433,6 +13433,12 @@ TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
                              "  A...[0] & (n + 1);\n"
                              "  A...[0] && n ? 2 : 3;\n"
                              "  A...[0] && n++;\n"
+                             "  A...[0] & &n;\n"
+                             "  A...[0] && a[0] == 1;\n"
+                             "  A...[0] & ((n + 1));\n"
+                             "  A...[0] * a[0] + 1;\n"
+                             "  A...[0] && [] { return true; }();\n"
+                             "  A...[0] && requires { n; };\n"
                              "}";
   verifyFormat(Code);
   verifyGoogleFormat(Code);
@@ -13443,11 +13449,13 @@ TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
 
   verifyFormat("void f() {\n"
                "  T...[0] *p = nullptr;\n"
+               "  T...[0] *q[2];\n"
                "  T...[1] &r = x;\n"
                "  T...[2] &&s = g();\n"
                "}");
   verifyGoogleFormat("void f() {\n"
                      "  T...[0]* p = nullptr;\n"
+                     "  T...[0]* q[2];\n"
                      "  T...[1]& r = x;\n"
                      "  T...[2]&& s = g();\n"
                      "}");
