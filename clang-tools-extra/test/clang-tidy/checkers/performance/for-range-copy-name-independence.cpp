@@ -59,7 +59,13 @@ void bindings(Pair (&pairs)[2]) {
   for (auto [_, y] : pairs) (void)_;
   // CHECK-MESSAGES-DEFAULT: :[[@LINE-1]]:13: warning: loop variable is copied but only used as const reference
   // CHECK-MESSAGES-ALL: :[[@LINE-2]]:13: warning: the loop variable's type is not a reference type
-  // CHECK-FIXES: for (const auto& [_, y] : pairs) (void)_;
+  // CHECK-FIXES-CXX23: for (const auto& [_, y] : pairs) (void)_;
+  // CHECK-FIXES-CXX26: for (auto [_, y] : pairs) (void)_;
+
+  for (const auto [_, y] : pairs) (void)(_ + y);
+  // CHECK-MESSAGES: :[[@LINE-1]]:19: warning: the loop variable's type is not a reference type
+  // CHECK-FIXES-CXX23: for (const auto& [_, y] : pairs) (void)(_ + y);
+  // CHECK-FIXES-CXX26: for (const auto [_, y] : pairs) (void)(_ + y);
 
   for (const auto [x, y] : pairs) (void)y;
   // CHECK-MESSAGES: :[[@LINE-1]]:19: warning: the loop variable's type is not a reference type
@@ -85,7 +91,7 @@ template <class T> void packs(T (&pairs)[2]) {
 
   for (const auto [..._, y] : pairs) ((void)_, ...);
   // CHECK-MESSAGES-CXX26: :[[@LINE-1]]:19: warning: the loop variable's type is not a reference type
-  // CHECK-FIXES-CXX26: for (const auto& [..._, y] : pairs) ((void)_, ...);
+  // CHECK-FIXES-CXX26: for (const auto [..._, y] : pairs) ((void)_, ...);
 }
 template void packs(Pair (&)[2]);
 #endif

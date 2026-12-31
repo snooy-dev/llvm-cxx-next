@@ -409,7 +409,8 @@ infrastructure are described first, followed by tool-specific sections.
 
 - {doc}`modernize-use-designated-initializers
   <clang-tidy/checks/modernize/use-designated-initializers>` avoids ambiguous
-  `._` designators and field names that would expand as macros.
+  or nested C++26 `._` designators and checks for macro conflicts at each
+  insertion point.
 
 - Fixed a crash in {doc}`modernize-use-designated-initializers
   <clang-tidy/checks/modernize/use-designated-initializers>` when analyzing
@@ -458,8 +459,9 @@ infrastructure are described first, followed by tool-specific sections.
 
 - {doc}`modernize-use-structured-binding
   <clang-tidy/checks/modernize/use-structured-binding>` preserves member
-  copies with nontrivial construction or destruction and skips conversions
-  that would discard side effects in placeholder initializers.
+  copies with nontrivial construction or destruction. It skips conversions
+  that could discard side effects in `std::tie` target initializers, remove
+  preprocessor directives or introduce macro expansions.
 
 - Improved {doc}`modernize-use-using
   <clang-tidy/checks/modernize/use-using>` check by preserving leading
@@ -469,6 +471,8 @@ infrastructure are described first, followed by tool-specific sections.
 - {doc}`performance-for-range-copy
   <clang-tidy/checks/performance/for-range-copy>` preserves copies when the
   loop variable or all its bindings are unreferenced C++26 placeholders.
+  For a mix of placeholders and ordinary bindings, it still warns about
+  copies but leaves the loop unchanged.
 
 - Improved {doc}`performance-inefficient-algorithm
   <clang-tidy/checks/performance/inefficient-algorithm>` check to no longer
@@ -527,6 +531,8 @@ infrastructure are described first, followed by tool-specific sections.
   <clang-tidy/checks/readability/identifier-naming>` skip name-independent
   declarations in C++26 and later. Parameters, static and thread-local
   variables, and members of anonymous unions still follow the configured rules.
+  The naming check also withholds fixes that would rename an identifier to
+  `_` in C++26 and later.
 
 - Improved {doc}`readability-identifier-naming
   <clang-tidy/checks/readability/identifier-naming>` check:

@@ -48,6 +48,19 @@ int pure() {
   return x + y;
 }
 
+struct Pure {
+  int value;
+  Pure(int n) : value(n) {}
+};
+
+void construct() {
+  Pure left = Pure(1);
+  Pure right = Pure(2);
+  std::tie(left, right) = std::pair<Pure, Pure>{8, 9};
+  // CHECK-MESSAGES: :[[@LINE-1]]:3: warning: use a structured binding to decompose a pair [modernize-use-structured-binding]
+  // CHECK-FIXES: auto [left, right] = std::pair<Pure, Pure>{8, 9};
+}
+
 void tie(int &events) {
   int _ = ++events;
   int value = ++events;

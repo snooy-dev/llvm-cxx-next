@@ -27,6 +27,18 @@ void range(Pair (&pairs)[2]) {
   }
 }
 
+int between() {
+  auto pair = Pair{2, 3};
+  int _ = pair.first;
+#define _ 42
+  int other = pair.second;
+  // CHECK-FIXES: int _ = pair.first;
+  // CHECK-FIXES-NEXT: #define _ 42
+  // CHECK-FIXES-NEXT: int other = pair.second;
+  return _ + other;
+#undef _
+}
+
 void safe() {
 #define _(x) x
   auto pair = make();

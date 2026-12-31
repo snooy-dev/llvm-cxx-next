@@ -575,11 +575,17 @@ getDiagnosticSuffix(const RenamerClangTidyCheck::ShouldFixStatus FixStatus,
 }
 
 void RenamerClangTidyCheck::onEndOfTranslationUnit() {
-  for (const auto &[Decl, Failure] : NamingCheckFailures) {
+  for (auto &[Decl, Failure] : NamingCheckFailures) {
     if (Failure.Info.KindName.empty())
       continue;
 
     if (Failure.shouldNotify()) {
+      // A declaration named '_' can make placeholder references ambiguous.
+      // A macro named '_' can replace unrelated placeholder declarations.
+      if (getLangOpts().CPlusPlus26 && Failure.Info.Fixup == "_" &&
+          Failure.shouldFix())
+        Failure.Info.Fixup.clear();
+
       auto DiagInfo = getDiagInfo(Decl, Failure);
       auto Diag = diag(Decl.first,
                        DiagInfo.Text + getDiagnosticSuffix(Failure.FixStatus,

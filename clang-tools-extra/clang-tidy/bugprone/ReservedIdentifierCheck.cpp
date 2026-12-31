@@ -185,11 +185,8 @@ ReservedIdentifierCheck::getDeclFailureInfo(const NamedDecl *Decl,
   auto Info = getFailureInfoImpl(
       Decl->getName(), isa<TranslationUnitDecl>(Decl->getDeclContext()),
       /*IsMacro = */ false, getLangOpts(), Invert, AllowedIdentifiers);
-  // Renaming from or to a placeholder can introduce a redeclaration or
-  // make a previously unambiguous reference ambiguous.
-  if (Info && getLangOpts().CPlusPlus26 &&
-      (utils::isNameIndependent(*Decl, getLangOpts()) ||
-       (Info->Fixup == "_" && isa<VarDecl, FieldDecl, BindingDecl>(Decl))))
+  // Renaming repeated placeholders can introduce a redeclaration.
+  if (Info && utils::isNameIndependent(*Decl, getLangOpts()))
     Info->Fixup.clear();
   return Info;
 }
