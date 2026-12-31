@@ -2478,6 +2478,15 @@ static bool isCapturingReferenceToHostVarInCUDADeviceLambda(const Sema &S,
   return false;
 }
 
+// C++26 [expr.const.init]: a reference bound to an automatic object is
+// constexpr-representable only within the same function parameter scope.
+static bool isUsableReference(const Sema &S, const VarDecl *VD) {
+  return VD->isUsableInConstantExpressions(S.Context) &&
+         (!VD->getLocalConstexprReferent() ||
+          VD->getDeclContext()->getEnclosingFunction() ==
+              S.CurContext->getEnclosingFunction());
+}
+
 NonOdrUseReason Sema::getNonOdrUseReasonInCurrentContext(ValueDecl *D) {
   // A declaration named in an unevaluated operand never constitutes an odr-use.
   if (isUnevaluatedContext())
@@ -2497,7 +2506,7 @@ NonOdrUseReason Sema::getNonOdrUseReasonInCurrentContext(ValueDecl *D) {
     if (VD->getType()->isReferenceType() &&
         !(getLangOpts().OpenMP && OpenMP().isOpenMPCapturedDecl(D)) &&
         !isCapturingReferenceToHostVarInCUDADeviceLambda(*this, VD) &&
-        VD->isUsableInConstantExpressions(Context))
+        isUsableReference(*this, VD))
       return NOUR_Constant;
   }
 
@@ -21353,12 +21362,11 @@ static void DoMarkPotentialCapture(Sema &SemaRef, SourceLocation Loc,
       // Add it to the list of potential captures that will be analyzed
       // later (ActOnFinishFullExpr) for eventual capture and odr-use marking
       // unless the variable is a reference that was initialized by a constant
-      // expression (this will never need to be captured or odr-used).
+      // expression and is usable in constant expressions here.
       //
       // FIXME: We can simplify this a lot after implementing P0588R1.
       assert(E && "Capture variable should be used in an expression.");
-      if (!Var->getType()->isReferenceType() ||
-          !VD->isUsableInConstantExpressions(SemaRef.Context))
+      if (!Var->getType()->isReferenceType() || !isUsableReference(SemaRef, VD))
         LSI->addPotentialCapture(E->IgnoreParens());
     }
   }
