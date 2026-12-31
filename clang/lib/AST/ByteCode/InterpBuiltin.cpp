@@ -7234,6 +7234,12 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
           DestElem.endLifetime();
           continue;
         }
+        if (!Src.isElementInitialized(I)) {
+          // The element is alive, but assignment must discard any old value.
+          DestElem.endLifetime();
+          DestElem.startLifetime();
+          continue;
+        }
         if (DestElem.getLifetime() == Lifetime::Ended)
           DestElem.startLifetime();
       }
@@ -7252,7 +7258,8 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
       PtrView SrcElem = Src.atIndex(I).narrow();
       PtrView DestElem = Dest.atIndex(I).narrow();
       if (UnionArray && SrcElem.getLifetime() != Lifetime::Started) {
-        DestElem.endLifetime();
+        // The fields of a destroyed record are outside their lifetimes too.
+        setLifeStateRecurse(DestElem, Lifetime::Ended);
         continue;
       }
       if (!copyComposite(S, OpPC, SrcElem, DestElem, Activate))

@@ -108,6 +108,7 @@ struct Records {
     if (end)
       a[1].~Item();
   }
+  constexpr Records(Item item) : other{item, item} {}
 };
 constexpr Records allRecords(false);
 static_assert(__builtin_is_within_lifetime(&allRecords.a[1]));
@@ -122,6 +123,17 @@ constexpr Records recordCopy = records;
 static_assert(__builtin_is_within_lifetime(&recordCopy.a[0]));
 static_assert(!__builtin_is_within_lifetime(&recordCopy.a[1]));
 static_assert(!__builtin_is_within_lifetime(&recordCopy.a[1].i));
+static_assert([]() consteval {
+  Records src(false);
+  src.a[0].~Item();
+  Records dst(Item{3});
+  dst = src;
+  // Copying the second element must not restart the first one.
+  return !__builtin_is_within_lifetime(&dst.a[0]) &&
+         !__builtin_is_within_lifetime(&dst.a[0].i) &&
+         __builtin_is_within_lifetime(&dst.a[1]) &&
+         !__builtin_is_within_lifetime(&dst.other[1].i);
+}());
 
 using P = int *;
 struct Pointers {
