@@ -115,6 +115,41 @@ struct Nested : Base {
   // CHECK-FIXES: void i() ID(ID(INDEXED(0))) override = delete("indexed");
 };
 
+#define ID_ALIAS ID
+#define ID_CHAIN ID_ALIAS
+#define VAR_ID(...) __VA_ARGS__
+#define VAR_ALIAS VAR_ID
+
+struct IdentityAliases : Base {
+  virtual void f() ID_ALIAS(ATTR) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void f() ID_ALIAS(ATTR) override = delete("reason");
+
+  void g()ID_CHAIN(TYPE_ATTR(clang::nonblocking(true)))DELETED("chain");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void g()ID_CHAIN(TYPE_ATTR(clang::nonblocking(true))) override DELETED("chain");
+
+  virtual void h() ID_ALIAS(WRAP(GNU_PAYLOAD)) = delete("gnu");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void h() ID_ALIAS(WRAP(GNU_PAYLOAD)) = delete("gnu");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void i() ID_CHAIN(INDEXED(INDEX_ALIAS)) = delete("indexed");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void i() ID_CHAIN(INDEXED(INDEX_ALIAS)) = delete("indexed");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void j() ID_ALIAS(DELETED("body"));
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void j() ID_ALIAS(DELETED("body"));
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void k() VAR_ALIAS(ATTR) = delete("variadic");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void k() VAR_ALIAS(ATTR) = delete("variadic");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+};
+
 struct UneditableNested : Base {
   virtual void f() ID(ID(INDEXED(INDEX_PAYLOAD))) = delete("reason");
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'

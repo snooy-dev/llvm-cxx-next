@@ -185,7 +185,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
       break;
     if (!MI || MI->isBuiltinMacro())
       return {};
-    const bool Repeated = llvm::is_contained(Active, MI);
+    bool RequireIdentity = llvm::is_contained(Active, MI);
     ArrayRef<Token> Rest = Tokens.drop_front();
     ArrayRef<Token> Body = MI->tokens();
     const size_t Depth = Active.size();
@@ -207,7 +207,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
     if (MI->isFunctionLike()) {
       if (Active.size() != Depth &&
           (Body.empty() || Body.front().isNot(tok::l_square)))
-        return {};
+        RequireIdentity = true;
       Call.Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
       if (Call.Args.empty())
         return {};
@@ -221,12 +221,12 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
     }
     // [cpp.subst] expands arguments before rescanning the replacement list.
     // A nested identity call in the file consumes a smaller source argument.
-    if (Repeated && (BodyOwner || MI->isVariadic()))
+    if (RequireIdentity && (BodyOwner || MI->isVariadic()))
       return {};
     Active.push_back(MI);
     SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
     Active.truncate(Depth);
-    if (AttrEnd.isInvalid() || (Repeated && AttrEnd == Loc))
+    if (AttrEnd.isInvalid() || (RequireIdentity && AttrEnd == Loc))
       return {};
     if (!Body.empty()) {
       // An attribute and '=' in the same expansion cannot be separated.
