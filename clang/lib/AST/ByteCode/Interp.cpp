@@ -118,7 +118,8 @@ static bool diagnoseUnknownDecl(InterpState &S, CodePtr OpPC,
     }
 
     const SourceInfo &Loc = S.Current->getSource(OpPC);
-    if (S.getLangOpts().CPlusPlus23 && D->getType()->isReferenceType()) {
+    if (S.getLangOpts().CPlusPlus23 &&
+        (D->getType()->isReferenceType() || !isa<ParmVarDecl>(D))) {
       S.FFDiag(Loc, diag::note_constexpr_access_unknown_variable, 1)
           << AK_Read << D;
       S.Note(D->getLocation(), diag::note_declared_at) << D->getSourceRange();
@@ -3681,10 +3682,11 @@ bool arrayElemPtrOpaque(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
     }
 
     PointerPathEntry NewEntry;
-    if (Index.isNonNegative())
-      NewEntry = PointerPathEntry::array(Index.getZExtValue());
+    const APSInt &PathIndex = AllowReplace ? NewIndex : Index;
+    if (PathIndex.isNonNegative())
+      NewEntry = PointerPathEntry::array(PathIndex.getZExtValue());
     else
-      NewEntry = PointerPathEntry::negativeArray((-Index).getZExtValue());
+      NewEntry = PointerPathEntry::negativeArray((-PathIndex).getZExtValue());
 
     PointerPathEntry *NewPath =
         S.extendPointerPath(NewPathLength, OP.Path, NewEntry);
@@ -3704,7 +3706,7 @@ bool arrayElemPtrOpaque(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
     if (NewOffset.getActiveBits() > 64)
       return false;
 
-    size_t NewByteOffset = CurrentIndex + Index.getZExtValue();
+    size_t NewByteOffset = NewOffset.getZExtValue();
     bool PastEnd = NewByteOffset != 0;
     S.Stk.push<Pointer>(OP.withFieldType(ElemType.getTypePtr(), PastEnd),
                         NewByteOffset);
@@ -3771,14 +3773,11 @@ std::optional<Pointer> addSubOffsetOpaque(InterpState &S, CodePtr OpPC,
     unsigned NewPathLength = OP.PathLength;
     PointerPathEntry *NewPath = S.allocPointerPath(OP.PathLength, OP.Path);
 
-    if (Op == ArithOp::Add)
-      NewPath[NewPathLength - 1].Index += Offset.getZExtValue();
-    else
-      NewPath[NewPathLength - 1].Index -= Offset.getZExtValue();
+    NewPath[NewPathLength - 1].Index = NewIndex.getZExtValue();
     return OP.withPath(NewPath, NewPathLength, OP.FieldType.getPointer());
   }
 
-  return Pointer(OP.withPastEnd(true), NewIndex.getZExtValue());
+  return Pointer(OP.withPastEnd(!NewIndex.isZero()), NewIndex.getZExtValue());
 }
 
 bool virtBaseHelper(InterpState &S, const CXXRecordDecl *Decl,

@@ -484,7 +484,9 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *E) {
         const ValueDecl *D = DRE->getDecl();
         bool IsReference = D->getType()->isReferenceType();
 
-        if (!IsReference) {
+        // Let visitDeclRef select the capture instead of a cached initializer.
+        if (!IsReference && !(Ctx.getLangOpts().CPlusPlus26 &&
+                              DRE->refersToEnclosingVariableOrCapture())) {
           if (auto It = Locals.find(D); It != Locals.end()) {
             return this->emitGetLocal(*SubExprT, It->second.Offset, E);
           } else if (Context::shouldBeGloballyIndexed(D)) {
@@ -5755,13 +5757,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
   if (Init && Init->isValueDependent())
     return false;
 
-  // A local constexpr reference can bind to an automatic object in C++26.
   // Reuse the constant initializer, but give each call its own storage so
-  // references to the object expire when its scope ends.
+  // pointers and references to automatic objects expire with their scope.
   const APValue *LocalValue = nullptr;
   if (!Toplevel && CompilingFunction && Ctx.getLangOpts().CPlusPlus26 &&
-      VD->hasLocalStorage() && VD->isConstexpr() &&
-      VD->hasConstantInitialization())
+      VD->hasLocalStorage() && VD->hasConstantInitialization() &&
+      (Context::shouldBeGloballyIndexed(VD) || VD->getLocalConstexprReferent()))
     LocalValue = VD->evaluateValue();
 
   if (!LocalValue && Context::shouldBeGloballyIndexed(VD)) {
@@ -9031,7 +9032,9 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
   // other words, we're evaluating the initializer, just to know if we can
   // evaluate the initializer.
   if (VD->isLocalVarDecl() && typeShouldBeVisited(DeclType) && VD->getInit() &&
-      !VD->getInit()->isValueDependent()) {
+      !VD->getInit()->isValueDependent() &&
+      !(Ctx.getLangOpts().CPlusPlus26 && VD->hasLocalStorage() &&
+        !VD->mightBeUsableInConstantExpressions(Ctx.getASTContext()))) {
     if (VD->evaluateValue()) {
       bool IsConstexprUnknown = !DeclType.isConstant(Ctx.getASTContext()) &&
                                 !DeclType->isReferenceType();

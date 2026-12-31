@@ -360,11 +360,15 @@ static bool lval(InterpState &S, const ASTContext &Ctx, const Pointer &Ptr,
   bool IsReferenceType = PtrType->isReferenceType();
   bool IsSubObj = !Ptr.isRoot() || (Ptr.inArray() && !Ptr.isArrayRoot());
 
-  if (canBindConstexprReferenceToLocal(S.getLangOpts(), InitializingDecl,
-                                       BaseVD) &&
-      Ptr.isBlockPointer() && Ptr.isLive() &&
-      !S.lifetimeStartedInEvaluation(Ptr.block())) {
-    if (Ptr.isOnePastEnd()) {
+  // An opaque pointer can identify an object outside this evaluation, such
+  // as a by-value parameter, without providing its value.
+  if (isConstexprReferenceableLocal(S.getLangOpts(), InitializingDecl,
+                                    BaseVD) &&
+      !Ptr.isConstexprUnknown() &&
+      (Ptr.isOpaquePointer() ||
+       (Ptr.isLive() && (Ptr.block()->isGlobal() ||
+                         !S.lifetimeStartedInEvaluation(Ptr.block()))))) {
+    if (IsReferenceType && Ptr.isOnePastEnd()) {
       S.FFDiag(Info, diag::note_constexpr_past_end, 1)
           << IsSubObj << true << BaseVD;
       S.Note(BaseVD->getLocation(), diag::note_declared_at);

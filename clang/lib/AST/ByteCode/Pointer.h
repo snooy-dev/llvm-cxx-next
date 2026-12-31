@@ -486,11 +486,7 @@ struct OpaquePointer {
   }
 
   OpaquePointer withPastEnd(bool PastEnd) const {
-    return OpaquePointer{Base,
-                         {FieldType.getPointer(),
-                          FieldType.getInt() | static_cast<unsigned>(PastEnd)},
-                         Path,
-                         PathLength};
+    return withFieldType(FieldType.getPointer(), PastEnd);
   }
 
   QualType getObjectType() const {

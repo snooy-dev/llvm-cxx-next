@@ -188,9 +188,9 @@ inline bool isOpaqueConstantCall(const CallExpr *E) {
 
 bool isGlobalLValue(const ValueDecl *D, const Expr *E);
 
-bool canBindConstexprReferenceToLocal(const LangOptions &LangOpts,
-                                      const ValueDecl *InitializingDecl,
-                                      const ValueDecl *Base);
+bool isConstexprReferenceableLocal(const LangOptions &LangOpts,
+                                   const ValueDecl *InitializingDecl,
+                                   const ValueDecl *Base);
 
 /// Whether we can instantiate FD during constant evaluation
 bool FunctionDefinitionCanBeLazilyInstantiated(const FunctionDecl *FD);

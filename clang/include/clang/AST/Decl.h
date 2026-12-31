@@ -1438,8 +1438,8 @@ public:
   /// including checking whether it was initialized by a constant expression.
   bool isUsableInConstantExpressions(const ASTContext &C) const;
 
-  /// If this constexpr reference binds to an automatic object or one of
-  /// its subobjects, return the variable declaring the complete object.
+  /// For a constant-initialized pointer or reference to an automatic object
+  /// or a subobject thereof, return the variable declaring the complete object.
   const VarDecl *getLocalConstexprReferent() const;
 
   EvaluatedStmt *ensureEvaluatedStmt() const;
