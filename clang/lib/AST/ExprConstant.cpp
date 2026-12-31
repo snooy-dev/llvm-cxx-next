@@ -6638,8 +6638,9 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       return ESR;
 
     const CXXThrowExpr *Throw = Result.Exception->Throw;
-    const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
-        Info.Ctx, Try, Throw->getSubExpr()->getType());
+    const Expr *Operand = Throw->getSubExpr();
+    const CXXCatchStmt *Handler =
+        FindIntegerExceptionHandler(Info.Ctx, Try, Operand->getType());
     if (!Handler)
       return ESR_Thrown;
 
@@ -6654,14 +6655,20 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
 
     BlockScopeRAII Scope(Info);
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
-      if (VD->getType()->isReferenceType()) {
-        Info.FFDiag(Throw);
-        return ESR_Failed;
-      }
+      APValue Init(std::move(Result.Exception->Value));
       LValue Object;
+      if (VD->getType()->isReferenceType()) {
+        // [expr.throw] The exception object is unqualified even when
+        // the handler binds a reference to const.
+        APValue &Exception = Info.CurrentCall->createTemporary(
+            Operand, Operand->getType().getUnqualifiedType(), ScopeKind::Block,
+            Object);
+        Exception = std::move(Init);
+        Object.moveInto(Init);
+      }
       APValue &Param = Info.CurrentCall->createTemporary(
           VD, VD->getType(), ScopeKind::Block, Object);
-      Param = APValue(std::move(Result.Exception->Value));
+      Param = std::move(Init);
     }
     Result.Exception.reset();
     ESR = EvaluateStmt(Result, Info, Handler->getHandlerBlock());

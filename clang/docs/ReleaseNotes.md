@@ -325,12 +325,13 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 - In C++26 mode, both constant evaluators now support a subset of
   [P3068R6](https://wg21.link/P3068R6). A standalone `throw` statement
   can throw a built-in integer to a handler in the same function. The
-  handler must catch the same type by value or use `catch (...)`.
-  Integer promotions do not apply to handler matching. Ordinary block
-  cleanups run before the handler. Reference handlers, rethrows, propagation
-  across calls and constructor or destructor function-try-blocks remain
-  unsupported. The evaluators do not handle throws within larger expressions
-  or operands that require temporary destruction.
+  handler can catch the same type by value or by lvalue reference, or use
+  `catch (...)`. A reference binds to the exception object, which lives
+  until the handler exits. Integer promotions do not apply to handler
+  matching. Ordinary block cleanups run before the handler. Rethrows,
+  propagation across calls and constructor or destructor function-try-blocks
+  remain unsupported. The evaluators do not handle throws within larger
+  expressions or operands that require temporary destruction.
   The `__cpp_constexpr_exceptions` macro remains undefined.
 
 - In C++26 mode, Clang now supports iterating expansion statements

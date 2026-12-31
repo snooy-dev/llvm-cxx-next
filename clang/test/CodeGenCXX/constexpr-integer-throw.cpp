@@ -31,3 +31,26 @@ int call(int x) { return f(x); }
 // CHECK: call void @_ZN5GuardD1Ev(
 // CHECK: call ptr @__cxa_begin_catch(
 // CHECK: call void @__cxa_end_catch()
+
+constexpr int by_ref(int x) {
+  int state = 0;
+  try {
+    Guard g{state};
+    throw x;
+  } catch (int &n) {
+    ++n;
+    return n + x + state;
+  }
+}
+
+static_assert(by_ref(20) == 42);
+int call_by_ref(int x) { return by_ref(x); }
+
+// CHECK-LABEL: define linkonce_odr {{.*}} @_Z6by_refi(
+// CHECK: invoke void @__cxa_throw({{.*}}ptr @_ZTIi,
+// CHECK: landingpad
+// CHECK: catch ptr @_ZTIi
+// CHECK: call void @_ZN5GuardD1Ev(
+// CHECK: [[OBJ:%.*]] = call ptr @__cxa_begin_catch(
+// CHECK: store ptr [[OBJ]], ptr
+// CHECK: call void @__cxa_end_catch()
