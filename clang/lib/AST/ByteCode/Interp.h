@@ -115,7 +115,7 @@ bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
              const ExceptionScope *TryBlocks);
 bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
                         const ExceptionScope *TryBlocks);
-bool BeginCatch(InterpState &S, bool HasBinding);
+bool BeginCatch(InterpState &S, CodePtr OpPC, const VarDecl *VD);
 bool EndCatch(InterpState &S);
 bool CallVirt(InterpState &S, CodePtr OpPC, const Function *Func,
               uint32_t VarArgSize);

@@ -2278,7 +2278,7 @@ bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
     Object->invokeCtor();
     new (&Object->getBlockDesc<LocalInlineDescriptor>())
         LocalInlineDescriptor();
-    TYPE_SWITCH(D->getPrimType(), Object->deref<T>() = S.Stk.pop<T>());
+    TYPE_SWITCH(D->getPrimType(), new (Object->data()) T(S.Stk.pop<T>()));
     Pointer(Object).initialize();
   } else {
     Object = S.HandledExceptions.back();
@@ -2288,11 +2288,38 @@ bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
   return true;
 }
 
-bool BeginCatch(InterpState &S, bool HasBinding) {
+bool BeginCatch(InterpState &S, CodePtr OpPC, const VarDecl *VD) {
   Block *Object = S.PendingExceptions.pop_back_val();
   S.HandledExceptions.push_back(Object);
-  if (HasBinding)
+  if (!VD)
+    return true;
+
+  const Descriptor *D = Object->getDescriptor();
+  QualType Caught = VD->getType();
+  QualType Thrown = D->getType();
+  if (!canInitializeExceptionHandler(S.getASTContext(), Caught, Thrown))
+    return Invalid(S, OpPC);
+
+  if (Caught->isReferenceType()) {
     S.Stk.push<Pointer>(Object);
+    return true;
+  }
+
+  // [conv.lval] A nullptr_t conversion does not read the object.
+  bool FromNullPtr = Thrown->isNullPtrType();
+  Pointer Ptr(Object);
+  if (!FromNullPtr && !CheckLoad(S, OpPC, Ptr))
+    return false;
+
+  // Convert null pointers to the handler's representation without changing
+  // the original exception object, which a rethrow may still use.
+  if (FromNullPtr && Caught->isMemberPointerType())
+    return Null<PT_MemberPtr>(S, 0, Caught.getTypePtr());
+  if (FromNullPtr || (Caught->isPointerType() && Ptr.deref<Pointer>().isZero()))
+    return Null<PT_Ptr>(S, S.getASTContext().getTargetNullPointerValue(Caught),
+                        Caught.getTypePtr());
+
+  TYPE_SWITCH(D->getPrimType(), S.Stk.push<T>(Ptr.load<T>()));
   return true;
 }
 
