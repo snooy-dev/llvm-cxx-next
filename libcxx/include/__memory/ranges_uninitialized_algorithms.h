@@ -116,7 +116,13 @@ inline constexpr auto uninitialized_value_construct_n = __uninitialized_value_co
 // uninitialized_fill
 
 struct __uninitialized_fill {
+#  if _LIBCPP_STD_VER >= 26
+  template <__nothrow_forward_iterator _ForwardIterator,
+            __nothrow_sentinel_for<_ForwardIterator> _Sentinel,
+            class _Tp = iter_value_t<_ForwardIterator>>
+#  else
   template <__nothrow_forward_iterator _ForwardIterator, __nothrow_sentinel_for<_ForwardIterator> _Sentinel, class _Tp>
+#  endif
     requires constructible_from<iter_value_t<_ForwardIterator>, const _Tp&>
   _LIBCPP_CONSTEXPR_SINCE_CXX26 _ForwardIterator
   operator()(_ForwardIterator __first, _Sentinel __last, const _Tp& __x) const {
@@ -124,7 +130,11 @@ struct __uninitialized_fill {
     return std::__uninitialized_fill<_ValueType>(std::move(__first), std::move(__last), __x);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <__nothrow_forward_range _ForwardRange, class _Tp = range_value_t<_ForwardRange>>
+#  else
   template <__nothrow_forward_range _ForwardRange, class _Tp>
+#  endif
     requires constructible_from<range_value_t<_ForwardRange>, const _Tp&>
   _LIBCPP_CONSTEXPR_SINCE_CXX26 borrowed_iterator_t<_ForwardRange>
   operator()(_ForwardRange&& __range, const _Tp& __x) const {
@@ -139,7 +149,11 @@ inline constexpr auto uninitialized_fill = __uninitialized_fill{};
 // uninitialized_fill_n
 
 struct __uninitialized_fill_n {
+#  if _LIBCPP_STD_VER >= 26
+  template <__nothrow_forward_iterator _ForwardIterator, class _Tp = iter_value_t<_ForwardIterator>>
+#  else
   template <__nothrow_forward_iterator _ForwardIterator, class _Tp>
+#  endif
     requires constructible_from<iter_value_t<_ForwardIterator>, const _Tp&>
   _LIBCPP_CONSTEXPR_SINCE_CXX26 _ForwardIterator
   operator()(_ForwardIterator __first, iter_difference_t<_ForwardIterator> __n, const _Tp& __x) const {

@@ -137,7 +137,11 @@ _ForwardIterator uninitialized_value_construct_n(_ExecutionPolicy&& __policy, _F
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 void uninitialized_fill(
@@ -151,7 +155,11 @@ void uninitialized_fill(
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _Size,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 _ForwardIterator

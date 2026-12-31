@@ -111,7 +111,11 @@ __uninitialized_fill(_ForwardIterator __first, _Sentinel __last, const _Tp& __x)
   return __idx;
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator, class _Tp = __iterator_value_type<_ForwardIterator>>
+#else
 template <class _ForwardIterator, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX26 void
 uninitialized_fill(_ForwardIterator __first, _ForwardIterator __last, const _Tp& __x) {
   typedef typename iterator_traits<_ForwardIterator>::value_type _ValueType;
@@ -144,7 +148,11 @@ __uninitialized_fill_n(_ForwardIterator __first, _Size __n, const _Tp& __x) {
   return __idx;
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator, class _Size, class _Tp = __iterator_value_type<_ForwardIterator>>
+#else
 template <class _ForwardIterator, class _Size, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX26 _ForwardIterator
 uninitialized_fill_n(_ForwardIterator __first, _Size __n, const _Tp& __x) {
   typedef typename iterator_traits<_ForwardIterator>::value_type _ValueType;
