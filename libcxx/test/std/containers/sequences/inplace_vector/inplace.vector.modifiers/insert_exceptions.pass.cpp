@@ -138,24 +138,27 @@ struct ConstructorTemplate {
   explicit ConstructorTemplate(int v) : value(v) {}
   ConstructorTemplate(const ConstructorTemplate&) = default;
   template <class = void>
-  ConstructorTemplate(ConstructorTemplate&& x) {
+  ConstructorTemplate(ConstructorTemplate&& x) : value(std::exchange(x.value, -1)) {
     if (--left == 0)
       throw 42;
-    value = std::exchange(x.value, -1);
   }
   ConstructorTemplate& operator=(const ConstructorTemplate&) = default;
   ConstructorTemplate& operator=(ConstructorTemplate&&)      = default;
 };
 
-struct DefaultArgument {
+struct ThrowingArgument {
   static inline int left;
-  int value;
 
   static int argument() {
     if (--left == 0)
       throw 42;
     return 0;
   }
+};
+
+struct DefaultArgument : ThrowingArgument {
+  int value;
+
   explicit DefaultArgument(int v) : value(v) {}
   DefaultArgument(const DefaultArgument& x, int = argument()) noexcept : value(x.value) {}
   DefaultArgument(DefaultArgument&& x) : value(std::exchange(x.value, -1)) {}
@@ -163,17 +166,33 @@ struct DefaultArgument {
   DefaultArgument& operator=(DefaultArgument&&)      = default;
 };
 
+// The default argument can throw before the body of operator= is entered.
+struct ByValue : ThrowingArgument {
+  int value;
+
+  explicit ByValue(int v) : value(v) {}
+  ByValue(const ByValue& x, int = argument()) noexcept : value(x.value) {}
+  ByValue& operator=(ByValue x) noexcept {
+    value = x.value;
+    return *this;
+  }
+};
+
 // [inplace.vector.modifiers] Neither exception comes from a special member.
 // An implementation can avoid the throwing operation altogether.
-template <class T>
-void test_no_effects(int size, int count) {
-  for (int fail = 0; fail <= count + 1; ++fail) {
+template <class T, class Insert>
+void test_no_effects(int size, int count, Insert insert) {
+  int steps = 0;
+  for (int fail = 0; fail <= steps; ++fail) {
     std::inplace_vector<T, 6> v;
     for (int i = 0; i < size; ++i)
       v.emplace_back(11 + i);
+    T x(22);
     T::left = fail;
     try {
-      auto it = v.insert(v.cbegin(), count, T(22));
+      auto it = insert(v, v.cbegin(), x);
+      if (fail == 0)
+        steps = -T::left;
       assert(it == v.begin() && static_cast<int>(v.size()) == size + count);
       for (int i = 0; i < count; ++i)
         assert(v[i].value == 22);
@@ -191,12 +210,21 @@ void test_no_effects(int size, int count) {
   }
 }
 
+template <class T>
+void test_no_effects() {
+  for (int size = 1; size <= 3; ++size) {
+    test_no_effects<T>(size, 1, [](auto& v, auto p, auto&) { return v.emplace(p, 22); });
+    test_no_effects<T>(size, 1, [](auto& v, auto p, auto& x) { return v.insert(p, x); });
+    test_no_effects<T>(size, 1, [](auto& v, auto p, auto& x) { return v.insert(p, std::move(x)); });
+    for (int n = 1; n <= 3; ++n)
+      test_no_effects<T>(size, n, [n](auto& v, auto p, auto& x) { return v.insert(p, n, x); });
+  }
+}
+
 int main(int, char**) {
-  test_no_effects<ConstructorTemplate>(2, 2);
-  test_no_effects<ConstructorTemplate>(1, 3);
-  test_no_effects<ConstructorTemplate>(3, 2);
-  test_no_effects<DefaultArgument>(1, 3);
-  test_no_effects<DefaultArgument>(3, 2);
+  test_no_effects<ConstructorTemplate>();
+  test_no_effects<DefaultArgument>();
+  test_no_effects<ByValue>();
 
   for (std::size_t pos = 0; pos <= 4; ++pos) {
     test_failures(pos, [](auto& v, auto p, auto&) { v.emplace(p, 7); });
