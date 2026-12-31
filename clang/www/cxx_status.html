@@ -389,10 +389,13 @@ C++23, informally referred to as C++26.</p>
       <summary>Clang 24 (Partial)</summary>
       In this fork, both constant evaluators support standalone throws and
       rethrows of built-in integers, <code>float</code>, <code>double</code>,
-      and <code>long double</code> across multiple standalone direct calls to
-      potentially throwing <code>constexpr void</code> functions.
+      <code>long double</code>, enumerations, pointers, pointers to members,
+      and <code>std::nullptr_t</code> across multiple standalone direct calls
+      to potentially throwing <code>constexpr void</code> functions.
       Handlers can catch by value, by lvalue reference, or by
       <code>catch (...)</code>. Rethrows preserve the exception object.
+      Pointer conversions that require a base subobject adjustment or a
+      temporary for reference binding are unsupported.
     </details>
   </td>
  </tr>

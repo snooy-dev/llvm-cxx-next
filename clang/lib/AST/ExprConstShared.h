@@ -42,7 +42,7 @@ struct ExceptionScope {
   const CXXTryStmt *Try;
   const ExceptionScope *Outer;
 
-  const CXXCatchStmt *findHandler(const ASTContext &Ctx, QualType Type,
+  const CXXCatchStmt *findHandler(ASTContext &Ctx, QualType Type,
                                   unsigned *Selector = nullptr) const;
 };
 
@@ -52,6 +52,10 @@ CharUnits GetAlignOfDynamicAlloc(const ASTContext &Ctx, QualType AllocType,
 using namespace clang;
 
 bool isSupportedExceptionType(QualType Type);
+
+/// Whether we can initialize the parameter of an already matched handler.
+bool canInitializeExceptionHandler(const ASTContext &Ctx, QualType Caught,
+                                   QualType Thrown);
 
 bool canEvaluateThrow(const LangOptions &LangOpts, const CXXThrowExpr *E);
 

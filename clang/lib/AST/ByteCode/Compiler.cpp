@@ -7747,15 +7747,13 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
     CatchScope Catch(this);
     LocalScope<Emitter> Scope(this);
     const VarDecl *VD = Handler->getExceptionDecl();
-    if (!this->emitBeginCatch(VD != nullptr, Handler))
+    if (!this->emitBeginCatch(VD, Handler))
       return false;
     if (VD) {
       QualType Ty = VD->getType();
       PrimType PT = classifyPrim(Ty);
       unsigned Offset = this->allocateLocalPrimitive(
           VD, PT, Ty.isConstQualified(), Ty.isVolatileQualified());
-      if (!Ty->isReferenceType() && !this->emitLoadPop(PT, VD))
-        return false;
       if (!this->emitSetLocal(PT, Offset, VD))
         return false;
     }
