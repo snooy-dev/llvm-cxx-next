@@ -740,7 +740,8 @@ private:
   // Visitors to walk an AST and generate destructors of temporaries in
   // full expression.
   CFGBlock *VisitForTemporaries(Stmt *E, bool ExternallyDestructed,
-                                TempDtorContext &Context);
+                                TempDtorContext &Context,
+                                const MaterializeTemporaryExpr *MTE = nullptr);
   CFGBlock *VisitChildrenForTemporaries(Stmt *E, bool ExternallyDestructed,
                                         TempDtorContext &Context);
   CFGBlock *VisitBinaryOperatorForTemporaries(BinaryOperator *E,
@@ -750,12 +751,10 @@ private:
                                                       TempDtorContext &Context);
   CFGBlock *VisitCXXBindTemporaryExprForTemporaryDtors(
       CXXBindTemporaryExpr *E, bool ExternallyDestructed,
-      TempDtorContext &Context,
-      const MaterializeTemporaryExpr *Extended = nullptr);
-  CFGBlock *
-  VisitConditionalOperatorForTemporaries(AbstractConditionalOperator *E,
-                                         bool ExternallyDestructed,
-                                         TempDtorContext &Context);
+      TempDtorContext &Context, const MaterializeTemporaryExpr *MTE);
+  CFGBlock *VisitConditionalOperatorForTemporaries(
+      AbstractConditionalOperator *E, bool ExternallyDestructed,
+      TempDtorContext &Context, const MaterializeTemporaryExpr *MTE);
   void InsertTempDecisionBlock(const TempDtorContext &Context,
                                CFGBlock *FalseSucc = nullptr);
 
@@ -926,8 +925,8 @@ private:
   }
 
   void appendTemporaryDtor(CFGBlock *B, CXXBindTemporaryExpr *E,
-                           const MaterializeTemporaryExpr *Extended) {
-    B->appendTemporaryDtor(E, cfg->getBumpVectorContext(), Extended);
+                           const MaterializeTemporaryExpr *MTE) {
+    B->appendTemporaryDtor(E, cfg->getBumpVectorContext(), MTE);
   }
 
   void appendAutomaticObjDtor(CFGBlock *B, VarDecl *VD, Stmt *S) {
@@ -5231,7 +5230,8 @@ CFGBlock *CFGBuilder::VisitIndirectGotoStmt(IndirectGotoStmt *I) {
 }
 
 CFGBlock *CFGBuilder::VisitForTemporaries(Stmt *E, bool ExternallyDestructed,
-                                          TempDtorContext &Context) {
+                                          TempDtorContext &Context,
+                                          const MaterializeTemporaryExpr *MTE) {
 
 tryAgain:
   if (!E) {
@@ -5256,12 +5256,13 @@ tryAgain:
 
     case Stmt::CXXBindTemporaryExprClass:
       return VisitCXXBindTemporaryExprForTemporaryDtors(
-          cast<CXXBindTemporaryExpr>(E), ExternallyDestructed, Context);
+          cast<CXXBindTemporaryExpr>(E), ExternallyDestructed, Context, MTE);
 
     case Stmt::BinaryConditionalOperatorClass:
     case Stmt::ConditionalOperatorClass:
       return VisitConditionalOperatorForTemporaries(
-          cast<AbstractConditionalOperator>(E), ExternallyDestructed, Context);
+          cast<AbstractConditionalOperator>(E), ExternallyDestructed, Context,
+          MTE);
 
     case Stmt::ImplicitCastExprClass:
       // For implicit cast we want ExternallyDestructed to be passed further.
@@ -5291,20 +5292,18 @@ tryAgain:
     }
 
     case Stmt::MaterializeTemporaryExprClass: {
-      const MaterializeTemporaryExpr* MTE = cast<MaterializeTemporaryExpr>(E);
-      if (DestroyingRange && MTE->getExtendingDecl() == DestroyingRange) {
-        // A directly bound temporary already has a CFGAutomaticObjDtor.
-        const MaterializeTemporaryExpr *Direct = nullptr;
-        getReferenceInitTemporaryType(DestroyingRange->getInit(), &Direct);
-        auto *BTE = dyn_cast<CXXBindTemporaryExpr>(
-            MTE->getSubExpr()->IgnoreParenCasts());
-        if (MTE != Direct && BTE && BTE->getType()->isRecordType())
-          return VisitCXXBindTemporaryExprForTemporaryDtors(BTE, false, Context,
-                                                            MTE);
-      }
-      ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
+      MTE = cast<MaterializeTemporaryExpr>(E);
+      ExternallyDestructed = MTE->getStorageDuration() != SD_FullExpression;
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
+      if (DestroyingRange) {
+        // Direct bindings already have a CFGAutomaticObjDtor. Only replay
+        // the other temporaries extended by this expansion initializer.
+        const MaterializeTemporaryExpr *Direct = nullptr;
+        getReferenceInitTemporaryType(DestroyingRange->getInit(), &Direct);
+        ExternallyDestructed =
+            MTE == Direct || MTE->getExtendingDecl() != DestroyingRange;
+      }
       // A destructuring expansion can materialize an initializer that already
       // has its own cleanup wrapper. VisitMaterializeTemporaryExpr processes
       // those cleanups once, with the materialized object's storage duration.
@@ -5456,11 +5455,11 @@ CFGBlock *CFGBuilder::VisitCXXOperatorCallExprForTemporaryDtors(
 
 CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
     CXXBindTemporaryExpr *E, bool ExternallyDestructed,
-    TempDtorContext &Context, const MaterializeTemporaryExpr *Extended) {
+    TempDtorContext &Context, const MaterializeTemporaryExpr *MTE) {
   // First add destructors for temporaries in subexpression.
   // Because VisitCXXBindTemporaryExpr calls setDestructed:
   CFGBlock *B = VisitForTemporaries(E->getSubExpr(), true, Context);
-  if (DestroyingRange && !Extended)
+  if (DestroyingRange && (!MTE || !E->getType()->isRecordType()))
     return B;
   if (!ExternallyDestructed && BuildOpts.AddImplicitDtors &&
       BuildOpts.AddTemporaryDtors) {
@@ -5487,7 +5486,12 @@ CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
     if (Context.needsTempDtorBranch()) {
       Context.setDecisionPoint(Succ, E);
     }
-    appendTemporaryDtor(Block, E, Extended);
+    // A constructor normally supplies the target. Aggregates without a
+    // constructor and lifetime-extended arguments need the materialization.
+    if (!DestroyingRange &&
+        (!E->getType()->isRecordType() || !isa<InitListExpr>(E->getSubExpr())))
+      MTE = nullptr;
+    appendTemporaryDtor(Block, E, MTE);
     B = Block;
   }
   return B;
@@ -5511,7 +5515,7 @@ void CFGBuilder::InsertTempDecisionBlock(const TempDtorContext &Context,
 
 CFGBlock *CFGBuilder::VisitConditionalOperatorForTemporaries(
     AbstractConditionalOperator *E, bool ExternallyDestructed,
-    TempDtorContext &Context) {
+    TempDtorContext &Context, const MaterializeTemporaryExpr *MTE) {
   VisitForTemporaries(E->getCond(), false, Context);
   CFGBlock *ConditionBlock = Block;
   CFGBlock *ConditionSucc = Succ;
@@ -5521,22 +5525,32 @@ CFGBlock *CFGBuilder::VisitConditionalOperatorForTemporaries(
 
   TempDtorContext TrueContext(
       bothKnownTrue(Context.KnownExecuted, ConditionVal));
-  VisitForTemporaries(E->getTrueExpr(), ExternallyDestructed, TrueContext);
-  CFGBlock *TrueBlock = Block;
+  // The selected arm produces the materialized result, not the condition.
+  VisitForTemporaries(E->getTrueExpr(), ExternallyDestructed, TrueContext, MTE);
 
-  Block = ConditionBlock;
-  Succ = ConditionSucc;
+  // A nested decision can have cleanups without a direct binding in this
+  // arm. Keep its entry as the continuation for the other arm. If the whole
+  // conditional can be skipped, each arm needs its own construction test.
+  CFGBlock *TrueBlock = nullptr;
+  if (TrueContext.TerminatorExpr && !Context.needsTempDtorBranch()) {
+    TrueBlock = Block;
+    Block = ConditionBlock;
+    Succ = ConditionSucc;
+  } else {
+    InsertTempDecisionBlock(TrueContext);
+  }
+
   TempDtorContext FalseContext(
       bothKnownTrue(Context.KnownExecuted, NegatedVal));
-  VisitForTemporaries(E->getFalseExpr(), ExternallyDestructed, FalseContext);
+  VisitForTemporaries(E->getFalseExpr(), ExternallyDestructed, FalseContext,
+                      MTE);
 
-  if (TrueContext.TerminatorExpr && FalseContext.TerminatorExpr) {
-    InsertTempDecisionBlock(FalseContext, TrueBlock);
-  } else if (TrueContext.TerminatorExpr) {
+  if (TrueBlock && !FalseContext.TerminatorExpr) {
+    CFGBlock *FalseBlock = Block;
     Block = TrueBlock;
-    InsertTempDecisionBlock(TrueContext);
+    InsertTempDecisionBlock(TrueContext, FalseBlock);
   } else {
-    InsertTempDecisionBlock(FalseContext);
+    InsertTempDecisionBlock(FalseContext, TrueBlock);
   }
   if (BuildOpts.AddLifetime) {
     Context.CollectedMTEs.append(TrueContext.CollectedMTEs);

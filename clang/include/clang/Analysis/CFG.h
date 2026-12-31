@@ -557,10 +557,10 @@ private:
 class CFGTemporaryDtor : public CFGImplicitDtor {
 public:
   CFGTemporaryDtor(const CXXBindTemporaryExpr *expr,
-                   const MaterializeTemporaryExpr *Extended = nullptr)
-      : CFGImplicitDtor(TemporaryDtor, expr, Extended) {}
+                   const MaterializeTemporaryExpr *MTE = nullptr)
+      : CFGImplicitDtor(TemporaryDtor, expr, MTE) {}
 
-  const MaterializeTemporaryExpr *getLifetimeExtendedTemporary() const {
+  const MaterializeTemporaryExpr *getMaterializedTemporaryExpr() const {
     return static_cast<const MaterializeTemporaryExpr *>(Data2.getPointer());
   }
 
@@ -1243,8 +1243,8 @@ public:
   }
 
   void appendTemporaryDtor(CXXBindTemporaryExpr *E, BumpVectorContext &C,
-                           const MaterializeTemporaryExpr *Extended = nullptr) {
-    Elements.push_back(CFGTemporaryDtor(E, Extended), C);
+                           const MaterializeTemporaryExpr *MTE = nullptr) {
+    Elements.push_back(CFGTemporaryDtor(E, MTE), C);
   }
 
   void appendAutomaticObjDtor(VarDecl *VD, Stmt *S, BumpVectorContext &C) {

@@ -1721,9 +1721,11 @@ void ExprEngine::ProcessTemporaryDtor(const CFGTemporaryDtor D,
     MR = V->getAsRegion();
   }
 
-  // The expansion's range reference can refer to a different object.
-  if (const auto *MTE = D.getLifetimeExtendedTemporary())
-    MR = State->getSVal(MTE, SF).getAsRegion();
+  // Aggregate initialization can materialize the object without a
+  // constructor. The range reference can refer to a different object.
+  if (const auto *MTE = D.getMaterializedTemporaryExpr())
+    if (const MemRegion *Target = State->getSVal(MTE, SF).getAsRegion())
+      MR = Target;
 
   // If copy elision has occurred, and the constructor corresponding to the
   // destructor was elided, we need to skip the destructor as well.

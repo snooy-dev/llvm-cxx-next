@@ -520,7 +520,7 @@ LiveVariablesImpl::runOnBlock(const CFGBlock *block,
     }
 
     if (auto Dtor = elem.getAs<CFGTemporaryDtor>()) {
-      if (const auto *MTE = Dtor->getLifetimeExtendedTemporary())
+      if (const auto *MTE = Dtor->getMaterializedTemporaryExpr())
         val.liveExprs = ESetFact.add(val.liveExprs, MTE);
       continue;
     }
