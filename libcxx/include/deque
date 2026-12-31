@@ -555,7 +555,9 @@ public:
 
 private:
   struct __deque_block_range {
-    explicit __deque_block_range(pointer __b, pointer __e) _NOEXCEPT : __begin_(__b), __end_(__e) {}
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 explicit __deque_block_range(pointer __b, pointer __e) _NOEXCEPT
+        : __begin_(__b),
+          __end_(__e) {}
     const pointer __begin_;
     const pointer __end_;
   };
@@ -564,21 +566,21 @@ private:
     iterator __pos_;
     const iterator __end_;
 
-    __deque_range(iterator __pos, iterator __e) _NOEXCEPT : __pos_(__pos), __end_(__e) {}
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_range(iterator __pos, iterator __e) _NOEXCEPT : __pos_(__pos), __end_(__e) {}
 
     explicit operator bool() const _NOEXCEPT { return __pos_ != __end_; }
 
-    __deque_range begin() const { return *this; }
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_range begin() const { return *this; }
 
-    __deque_range end() const { return __deque_range(__end_, __end_); }
-    __deque_block_range operator*() const _NOEXCEPT {
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_range end() const { return __deque_range(__end_, __end_); }
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_block_range operator*() const _NOEXCEPT {
       if (__pos_.__m_iter_ == __end_.__m_iter_) {
         return __deque_block_range(__pos_.__ptr_, __end_.__ptr_);
       }
       return __deque_block_range(__pos_.__ptr_, *__pos_.__m_iter_ + __block_size);
     }
 
-    __deque_range& operator++() _NOEXCEPT {
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 __deque_range& operator++() _NOEXCEPT {
       if (__pos_.__m_iter_ == __end_.__m_iter_) {
         __pos_ = __end_;
       } else {
@@ -588,17 +590,19 @@ private:
       return *this;
     }
 
-    friend bool operator==(__deque_range const& __lhs, __deque_range const& __rhs) {
+    friend _LIBCPP_CONSTEXPR_SINCE_CXX26 bool operator==(__deque_range const& __lhs, __deque_range const& __rhs) {
       return __lhs.__pos_ == __rhs.__pos_;
     }
-    friend bool operator!=(__deque_range const& __lhs, __deque_range const& __rhs) { return !(__lhs == __rhs); }
+    friend _LIBCPP_CONSTEXPR_SINCE_CXX26 bool operator!=(__deque_range const& __lhs, __deque_range const& __rhs) {
+      return !(__lhs == __rhs);
+    }
   };
 
   struct _ConstructTransaction {
-    _ConstructTransaction(deque* __db, __deque_block_range& __r)
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 _ConstructTransaction(deque* __db, __deque_block_range& __r)
         : __pos_(__r.__begin_), __end_(__r.__end_), __begin_(__r.__begin_), __base_(__db) {}
 
-    ~_ConstructTransaction() { __base_->__size() += (__pos_ - __begin_); }
+    _LIBCPP_CONSTEXPR_SINCE_CXX26 ~_ConstructTransaction() { __base_->__size() += (__pos_ - __begin_); }
 
     pointer __pos_;
     const pointer __end_;
@@ -667,8 +671,8 @@ public:
   }
 #  endif
 
-  deque(const deque& __c);
-  deque(const deque& __c, const __type_identity_t<allocator_type>& __a);
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 deque(const deque& __c);
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 deque(const deque& __c, const __type_identity_t<allocator_type>& __a);
 
   deque& operator=(const deque& __c);
 
@@ -725,9 +729,9 @@ public:
 
   void assign(size_type __n, const value_type& __v);
 
-  [[__nodiscard__]] allocator_type get_allocator() const _NOEXCEPT;
+  [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 allocator_type get_allocator() const _NOEXCEPT;
   _LIBCPP_CONSTEXPR_SINCE_CXX26 allocator_type& __alloc() _NOEXCEPT { return __alloc_; }
-  const allocator_type& __alloc() const _NOEXCEPT { return __alloc_; }
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 const allocator_type& __alloc() const _NOEXCEPT { return __alloc_; }
 
   // iterators:
 
@@ -933,7 +937,9 @@ public:
     __c.__start_ = __c.__size() = 0;
   }
 
-  static size_type __recommend_blocks(size_type __n) { return __n / __block_size + (__n % __block_size != 0); }
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 static size_type __recommend_blocks(size_type __n) {
+    return __n / __block_size + (__n % __block_size != 0);
+  }
   _LIBCPP_CONSTEXPR_SINCE_CXX26 size_type __capacity() const {
     return __map_.size() == 0 ? 0 : __map_.size() * __block_size - 1;
   }
@@ -1116,7 +1122,10 @@ private:
 #  endif
   }
 
-  void __annotate_poison_block(const void* __beginning, const void* __end) const _NOEXCEPT {
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 void
+  __annotate_poison_block(const void* __beginning, const void* __end) const _NOEXCEPT {
+    if (__libcpp_is_constant_evaluated())
+      return;
     std::__annotate_double_ended_contiguous_container<_Allocator>(__beginning, __end, __beginning, __end, __end, __end);
   }
 
@@ -1245,10 +1254,10 @@ private:
   template <class _InpIter, __enable_if_t<__has_exactly_input_iterator_category<_InpIter>::value, int> = 0>
   void __append(_InpIter __f, _InpIter __l);
   template <class _ForIter, __enable_if_t<__has_forward_iterator_category<_ForIter>::value, int> = 0>
-  void __append(_ForIter __f, _ForIter __l);
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 void __append(_ForIter __f, _ForIter __l);
 
   template <class _InputIterator>
-  void __append_with_size(_InputIterator __from, size_type __n);
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 void __append_with_size(_InputIterator __from, size_type __n);
   template <class _InputIterator, class _Sentinel>
   void __append_with_sentinel(_InputIterator __f, _Sentinel __l);
 
@@ -1258,7 +1267,7 @@ private:
   _LIBCPP_CONSTEXPR_SINCE_CXX26 void __add_front_capacity();
   void __add_front_capacity(size_type __n);
   _LIBCPP_CONSTEXPR_SINCE_CXX26 void __add_back_capacity();
-  void __add_back_capacity(size_type __n);
+  _LIBCPP_CONSTEXPR_SINCE_CXX26 void __add_back_capacity(size_type __n);
   iterator __move_and_check(iterator __f, iterator __l, iterator __r, const_pointer& __vt);
   iterator __move_backward_and_check(iterator __f, iterator __l, iterator __r, const_pointer& __vt);
   void __move_construct_and_check(iterator __f, iterator __l, iterator __r, const_pointer& __vt);
@@ -1346,7 +1355,7 @@ deque<_Tp, _Allocator>::deque(_InputIter __f, _InputIter __l, const allocator_ty
 }
 
 template <class _Tp, class _Allocator>
-deque<_Tp, _Allocator>::deque(const deque& __c)
+_LIBCPP_CONSTEXPR_SINCE_CXX26 deque<_Tp, _Allocator>::deque(const deque& __c)
     : __map_(__pointer_allocator(__alloc_traits::select_on_container_copy_construction(__c.__alloc()))),
       __start_(0),
       __size_(0),
@@ -1356,6 +1365,7 @@ deque<_Tp, _Allocator>::deque(const deque& __c)
 }
 
 template <class _Tp, class _Allocator>
+_LIBCPP_CONSTEXPR_SINCE_CXX26
 deque<_Tp, _Allocator>::deque(const deque& __c, const __type_identity_t<allocator_type>& __a)
     : __map_(__pointer_allocator(__a)), __start_(0), __size_(0), __alloc_(__a) {
   __annotate_new(0);
@@ -1492,7 +1502,7 @@ void deque<_Tp, _Allocator>::assign(size_type __n, const value_type& __v) {
 }
 
 template <class _Tp, class _Allocator>
-inline _Allocator deque<_Tp, _Allocator>::get_allocator() const _NOEXCEPT {
+inline _LIBCPP_CONSTEXPR_SINCE_CXX26 _Allocator deque<_Tp, _Allocator>::get_allocator() const _NOEXCEPT {
   return __alloc();
 }
 
@@ -1909,13 +1919,13 @@ void deque<_Tp, _Allocator>::__append_with_sentinel(_InputIterator __f, _Sentine
 
 template <class _Tp, class _Allocator>
 template <class _ForIter, __enable_if_t<__has_forward_iterator_category<_ForIter>::value, int> >
-void deque<_Tp, _Allocator>::__append(_ForIter __f, _ForIter __l) {
+_LIBCPP_CONSTEXPR_SINCE_CXX26 void deque<_Tp, _Allocator>::__append(_ForIter __f, _ForIter __l) {
   __append_with_size(__f, std::distance(__f, __l));
 }
 
 template <class _Tp, class _Allocator>
 template <class _InputIterator>
-void deque<_Tp, _Allocator>::__append_with_size(_InputIterator __f, size_type __n) {
+_LIBCPP_CONSTEXPR_SINCE_CXX26 void deque<_Tp, _Allocator>::__append_with_size(_InputIterator __f, size_type __n) {
   allocator_type& __a       = __alloc();
   size_type __back_capacity = __back_spare();
   if (__n > __back_capacity)
@@ -2121,7 +2131,7 @@ _LIBCPP_CONSTEXPR_SINCE_CXX26 void deque<_Tp, _Allocator>::__add_back_capacity()
 // Create back capacity for __n elements.
 // Strong guarantee.  Either do it or don't touch anything.
 template <class _Tp, class _Allocator>
-void deque<_Tp, _Allocator>::__add_back_capacity(size_type __n) {
+_LIBCPP_CONSTEXPR_SINCE_CXX26 void deque<_Tp, _Allocator>::__add_back_capacity(size_type __n) {
   allocator_type& __a = __alloc();
   size_type __nb      = __recommend_blocks(__n + __map_.empty());
   // Number of unused blocks at front:
