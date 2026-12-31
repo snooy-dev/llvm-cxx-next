@@ -1,5 +1,5 @@
 // RUN: %check_clang_tidy -std=c++26-or-later %s modernize-use-override,cppcoreguidelines-explicit-virtual-functions %t
-// RUN: %clang -std=c++26 -fsyntax-only %t.cpp
+// RUN: %clang -std=c++26 -Werror=gcc-compat -fsyntax-only %t.cpp
 // RUN: cp %t.cpp %t.first
 // RUN: clang-tidy %t.cpp -config="{}" -checks='-*,modernize-use-override' -fix -- -std=c++26 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=SECOND --implicit-check-not=warning: --implicit-check-not=error:
@@ -16,6 +16,9 @@
 #define NESTED_ALIAS ALIAS
 #define WRAP(X) NESTED_ALIAS(X)
 #define PAYLOAD clang::nonblocking) = delete("why"
+#define GNU_PAYLOAD clang::nonblocking) __attribute__((unused)
+#define GNU_ALIAS GNU_PAYLOAD
+#define NONBLOCKING clang::nonblocking(true)
 #define V virtual
 #define WHY(X) #X
 #define DROP(X)
@@ -95,6 +98,10 @@ struct Nested : Base {
   void g()ID(ID(ID(TYPE_ATTR(clang::nonblocking(true)))))DELETED("nested");
   // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
   // CHECK-FIXES: void g()ID(ID(ID(TYPE_ATTR(clang::nonblocking(true))))) override DELETED("nested");
+
+  virtual void h() ID(ID(WRAP(NONBLOCKING))) = delete("balanced");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void h() ID(ID(WRAP(NONBLOCKING))) override = delete("balanced");
 };
 
 struct UneditableNested : Base {
@@ -127,6 +134,16 @@ struct UneditableNested : Base {
   // CHECK-MESSAGES: :[[@LINE-1]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: V void m() ID(ID(ATTR)) = delete(WHY(virtual));
   // SECOND: :[[@LINE-3]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void n() ID(ID(WRAP(GNU_PAYLOAD))) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void n() ID(ID(WRAP(GNU_PAYLOAD))) = delete("reason");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void o() WRAP(GNU_ALIAS) = delete("alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void o() WRAP(GNU_ALIAS) = delete("alias");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
 
 template <class T> using R = T;
