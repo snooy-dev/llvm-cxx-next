@@ -7600,10 +7600,17 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
   return true;
 }
 
+template <class Emitter> struct Compiler<Emitter>::ExceptionObject {
+  const Expr *Operand;
+  unsigned Offset = 0;
+  unsigned ScopeIndex = 0;
+  CatchScope *Owner = nullptr;
+};
+
 template <class Emitter> struct Compiler<Emitter>::TryScope {
   struct HandlerInfo {
     uint32_t Label;
-    SmallVector<Scope::Local, 1> Objects;
+    SmallVector<ExceptionObject, 1> Objects;
   };
 
   const CXXTryStmt *Try;
@@ -7612,15 +7619,62 @@ template <class Emitter> struct Compiler<Emitter>::TryScope {
   llvm::SmallMapVector<const CXXCatchStmt *, HandlerInfo, 2> Handlers;
 };
 
+// [except.throw] A handler can exit without destroying the exception object
+// when it rethrows. Keep its cleanup separate from the handler's locals.
+template <class Emitter>
+struct Compiler<Emitter>::CatchScope : VariableScope<Emitter> {
+  ArrayRef<ExceptionObject> Objects;
+  unsigned Selector = 0;
+
+  CatchScope(Compiler *Ctx, MutableArrayRef<ExceptionObject> Objects)
+      : VariableScope<Emitter>(Ctx), Objects(Objects) {
+    for (auto &Object : Objects)
+      if (!Object.Owner)
+        Object.Owner = this;
+  }
+
+  bool destroyLocals(const Expr *E = nullptr) override {
+    for (const auto &Object : Objects)
+      if (Object.Owner == this && !this->Ctx->emitDestroy(Object.ScopeIndex, E))
+        return false;
+    return true;
+  }
+};
+
 template <class Emitter>
 bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
   // Only jump from a standalone throw. In a statement expression, the
   // enclosing expression may have left other operands on the stack.
-  if (!CompilingFunction || InStmtExpr ||
-      !canEvaluateIntegerThrow(Ctx.getLangOpts(), E))
+  if (!CompilingFunction || InStmtExpr || !Ctx.getLangOpts().CPlusPlus26)
     return this->discard(E);
 
-  const Expr *Operand = E->getSubExpr();
+  if (const Expr *Operand = E->getSubExpr()) {
+    if (!canEvaluateIntegerThrow(Ctx.getLangOpts(), E))
+      return this->discard(E);
+    return emitIntegerThrow(E, {Operand});
+  }
+
+  if (!CurrentCatch)
+    return this->emitNoActiveException(E);
+
+  // A catch-all can rethrow different types to different outer handlers.
+  ArrayRef<ExceptionObject> Objects = CurrentCatch->Objects;
+  for (const auto &Object : Objects.drop_back()) {
+    uint32_t Next = this->getLabel();
+    if (!this->emitGetLocal(PT_Uint32, CurrentCatch->Selector, E) ||
+        !this->emitConstUint32(Object.Offset, E) ||
+        !this->emitEQ(PT_Uint32, E) || !this->jumpFalse(Next, E) ||
+        !emitIntegerThrow(E, Object))
+      return false;
+    this->emitLabel(Next);
+  }
+  return emitIntegerThrow(E, Objects.back());
+}
+
+template <class Emitter>
+bool Compiler<Emitter>::emitIntegerThrow(const CXXThrowExpr *E,
+                                         ExceptionObject Object) {
+  const Expr *Operand = Object.Operand;
   for (TryScope *T = CurrentTry; T; T = T->Parent) {
     const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
         Ctx.getASTContext(), T->Try, Operand->getType());
@@ -7633,39 +7687,52 @@ bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
         CompilingFunction->getBody() == T->Try)
       return this->discard(E);
 
-    // Carry the value across scope cleanup on the operand stack. A catch-all
-    // can be reached from throws of different types and needs no value.
-    if (!this->visit(Operand))
-      return false;
-    const VarDecl *VD = Handler->getExceptionDecl();
-    if (!VD && !this->emitPop(classifyPrim(Operand), E))
-      return false;
-    for (auto *C = VarScope; C != T->OuterScope; C = C->getParent())
-      if (!C->destroyLocals(E))
+    PrimType PT = classifyPrim(Operand);
+    if (E->getSubExpr()) {
+      if (!this->visit(Operand))
         return false;
+      Descriptor *D =
+          P.createDescriptor(Operand, PT, nullptr, /*IsConst=*/false,
+                             /*IsTemporary=*/true);
+      Scope::Local Local = this->createLocal(D);
+      Object.Offset = Local.Offset;
+      Object.ScopeIndex = this->Descriptors.size();
+      this->Descriptors.emplace_back().push_back(Local);
+      if (!this->emitSetLocal(PT, Object.Offset, E))
+        return false;
+    }
+
+    // Transfer ownership only if we leave the owning handler. A nested
+    // try-block inside that handler can catch the same exception again.
+    for (auto *C = VarScope; C != T->OuterScope; C = C->getParent()) {
+      if (C == Object.Owner)
+        Object.Owner = nullptr;
+      else if (!C->destroyLocals(E))
+        return false;
+    }
 
     auto [It, Inserted] = T->Handlers.try_emplace(Handler);
     auto &Target = It->second;
     if (Inserted)
       Target.Label = this->getLabel();
-
-    if (VD && VD->getType()->isReferenceType()) {
-      // Keep the throw site for lifetime diagnostics, but destroy the
-      // exception object with the handler's locals.
-      PrimType PT = classifyPrim(Operand);
-      Descriptor *D =
-          P.createDescriptor(Operand, PT, nullptr, /*IsConst=*/false,
-                             /*IsTemporary=*/true);
-      Scope::Local Object = this->createLocal(D);
-      if (!this->emitSetLocal(PT, Object.Offset, E) ||
-          !this->emitGetPtrLocal(Object.Offset, E))
-        return false;
+    if (llvm::none_of(Target.Objects, [&](const auto &Other) {
+          return Other.Offset == Object.Offset;
+        }))
       Target.Objects.push_back(Object);
+
+    if (const VarDecl *VD = Handler->getExceptionDecl()) {
+      if (VD->getType()->isReferenceType()) {
+        if (!this->emitGetPtrLocal(Object.Offset, E))
+          return false;
+      } else if (!this->emitGetLocal(PT, Object.Offset, E))
+        return false;
     }
-    return this->jump(Target.Label, E);
+    return this->emitConstUint32(Object.Offset, E) &&
+           this->jump(Target.Label, E);
   }
 
-  return this->discard(Operand) && this->emitUncaughtException(E);
+  return (!E->getSubExpr() || this->discard(Operand)) &&
+         this->emitUncaughtException(E);
 }
 
 template <class Emitter>
@@ -7684,13 +7751,20 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
     return true;
 
   uint32_t EndLabel = this->getLabel();
-  for (const auto &[Handler, Target] : T.Handlers) {
+  for (auto &[Handler, Target] : T.Handlers) {
     if (!this->jump(EndLabel, S))
       return false;
     this->emitLabel(Target.Label);
+    CatchScope Catch(this, Target.Objects);
+    llvm::SaveAndRestore ActiveCatch(CurrentCatch, &Catch);
     LocalScope<Emitter> Scope(this);
-    for (const auto &Object : Target.Objects)
-      Scope.addLocal(Object);
+    if (Target.Objects.size() > 1) {
+      Catch.Selector = this->allocateLocalPrimitive(
+          Target.Objects.front().Operand, PT_Uint32, /*IsConst=*/true);
+      if (!this->emitSetLocal(PT_Uint32, Catch.Selector, S))
+        return false;
+    } else if (!this->emitPop(PT_Uint32, S))
+      return false;
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
       QualType Ty = VD->getType();
       PrimType PT = classifyPrim(Ty);
@@ -7699,7 +7773,8 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
       if (!this->emitSetLocal(PT, Offset, VD))
         return false;
     }
-    if (!this->visitStmt(Handler->getHandlerBlock()) || !Scope.destroyLocals())
+    if (!this->visitStmt(Handler->getHandlerBlock()) ||
+        !Scope.destroyLocals() || !Catch.destroyLocals())
       return false;
   }
   this->emitLabel(EndLabel);

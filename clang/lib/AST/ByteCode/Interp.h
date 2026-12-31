@@ -3702,6 +3702,12 @@ inline bool Unsupported(InterpState &S, CodePtr OpPC) {
   return false;
 }
 
+inline bool NoActiveException(InterpState &S, CodePtr OpPC) {
+  S.FFDiag(S.Current->getSource(OpPC), diag::note_constexpr_no_active_exception)
+      << S.Current->getRange(OpPC);
+  return false;
+}
+
 inline bool UncaughtException(InterpState &S, CodePtr OpPC) {
   S.FFDiag(S.Current->getSource(OpPC), diag::note_constexpr_uncaught_exception)
       << S.Current->getRange(OpPC);
