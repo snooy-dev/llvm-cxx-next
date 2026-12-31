@@ -271,6 +271,15 @@ public:
   InterpFrame BottomFrame;
   /// The current frame.
   InterpFrame *Current = nullptr;
+
+  struct CallHandler {
+    const InterpFrame *Caller;
+    const IntegerExceptionScope *TryBlocks;
+    unsigned Selector = 0;
+    bool CatchAll = false;
+  };
+  CallHandler *ActiveCallHandler = nullptr;
+
   /// Source location of the evaluating expression
   SourceLocation EvalLocation;
   /// Declaration we're initializing/evaluting, if any.

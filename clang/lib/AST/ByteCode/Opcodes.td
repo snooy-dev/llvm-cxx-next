@@ -62,6 +62,7 @@ def ArgFltSemantics : ArgType { let Name = "const llvm::fltSemantics *"; }
 def ArgRoundingMode : ArgType { let Name = "llvm::RoundingMode"; }
 def ArgLETD: ArgType { let Name = "const LifetimeExtendedTemporaryDecl *"; }
 def ArgCastKind : ArgType { let Name = "interp::CastKind"; }
+def ArgTryBlocks : ArgType { let Name = "const IntegerExceptionScope *"; }
 def ArgCallExpr : ArgType { let Name = "const CallExpr *"; }
 def ArgExpr : ArgType { let Name = "const Expr *"; }
 def ArgOffsetOfExpr : ArgType { let Name = "const OffsetOfExpr *"; }
@@ -938,6 +939,8 @@ def Flip : SuccessOpcode {
 // [] -> []
 def Invalid : Opcode {}
 def UncaughtException : Opcode {}
+def TryCall : Opcode { let Args = [ArgFunction, ArgTryBlocks]; }
+def PropagateException : Opcode { let Args = [ArgExpr]; }
 def NoActiveException : Opcode {}
 def Unsupported : Opcode {}
 def Error : Opcode {

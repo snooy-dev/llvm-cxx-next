@@ -6476,7 +6476,7 @@ static bool isTrivialMemoryOperation(const CXXMethodDecl *MD) {
 }
 
 template <class Emitter>
-bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
+bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E, bool CanPropagate) {
   if (E->containsErrors())
     return false;
   const FunctionDecl *FuncDecl = E->getDirectCallee();
@@ -6699,10 +6699,11 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
     } else if (Func->isVariadic()) {
       if (!this->emitCallVar(Func, sumVarArgs(E, Func), E))
         return false;
-    } else {
-      if (!this->emitCall(Func, 0, E))
+    } else if (CanPropagate) {
+      if (!emitCallWithHandlers(E, Func))
         return false;
-    }
+    } else if (!this->emitCall(Func, 0, E))
+      return false;
   } else {
     // Indirect call. Visit the callee, which will leave a FunctionPointer on
     // the stack. Cleanup of the returned value if necessary will be done after
@@ -6905,9 +6906,19 @@ template <class Emitter> bool Compiler<Emitter>::visitStmt(const Stmt *S) {
     return this->visitCXXExpansionStmtInstantiation(
         cast<CXXExpansionStmtInstantiation>(S));
   default: {
-    if (const auto *E = dyn_cast<Expr>(S))
-      return this->discard(E);
-    return false;
+    const auto *E = dyn_cast<Expr>(S);
+    if (!E)
+      return false;
+    if (CurrentTry && !InStmtExpr && CompilingFunction) {
+      const auto *Call = dyn_cast<CallExpr>(E->IgnoreParens());
+      if (Call && canPropagateIntegerException(Call)) {
+        OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/true,
+                                   /*NewInitializing=*/false,
+                                   /*ToLValue=*/false);
+        return VisitCallExpr(Call, /*CanPropagate=*/true);
+      }
+    }
+    return this->discard(E);
   }
   }
 }
@@ -7602,6 +7613,9 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
 
 template <class Emitter> struct Compiler<Emitter>::ExceptionObject {
   const Expr *Operand;
+  // A call supplies the handler parameter directly, without a local object.
+  static constexpr unsigned FromCall = ~0u;
+  bool fromCall() const { return Offset == FromCall; }
   unsigned Offset = 0;
   unsigned ScopeIndex = 0;
   CatchScope *Owner = nullptr;
@@ -7617,6 +7631,7 @@ template <class Emitter> struct Compiler<Emitter>::TryScope {
   VariableScope<Emitter> *OuterScope;
   TryScope *Parent;
   llvm::SmallMapVector<const CXXCatchStmt *, HandlerInfo, 2> Handlers;
+  const IntegerExceptionScope *CallTries = nullptr;
 };
 
 // [except.throw] A handler can exit without destroying the exception object
@@ -7629,7 +7644,7 @@ struct Compiler<Emitter>::CatchScope : VariableScope<Emitter> {
   CatchScope(Compiler *Ctx, MutableArrayRef<ExceptionObject> Objects)
       : VariableScope<Emitter>(Ctx), Objects(Objects) {
     for (auto &Object : Objects)
-      if (!Object.Owner)
+      if (!Object.fromCall() && !Object.Owner)
         Object.Owner = this;
   }
 
@@ -7640,6 +7655,71 @@ struct Compiler<Emitter>::CatchScope : VariableScope<Emitter> {
     return true;
   }
 };
+
+template <class Emitter>
+bool Compiler<Emitter>::emitCatch(const Expr *E, TryScope *T,
+                                  const CXXCatchStmt *Handler,
+                                  ExceptionObject Object) {
+  // Transfer ownership only if we leave the owning handler. A nested
+  // try-block inside that handler can catch the same exception again.
+  for (auto *C = VarScope; C != T->OuterScope; C = C->getParent()) {
+    if (C == Object.Owner)
+      Object.Owner = nullptr;
+    else if (!C->destroyLocals(E))
+      return false;
+  }
+
+  auto [It, Inserted] = T->Handlers.try_emplace(Handler);
+  auto &Target = It->second;
+  if (Inserted)
+    Target.Label = this->getLabel();
+  if (llvm::none_of(Target.Objects, [&](const auto &Other) {
+        return Other.Offset == Object.Offset;
+      }))
+    Target.Objects.push_back(Object);
+
+  if (const VarDecl *VD = Handler->getExceptionDecl();
+      VD && !Object.fromCall()) {
+    if (VD->getType()->isReferenceType()) {
+      if (!this->emitGetPtrLocal(Object.Offset, E))
+        return false;
+    } else if (!this->emitGetLocal(classifyPrim(Object.Operand), Object.Offset,
+                                   E))
+      return false;
+  }
+  return this->emitConstUint32(Object.Offset, E) && this->jump(Target.Label, E);
+}
+
+template <class Emitter>
+bool Compiler<Emitter>::emitCallWithHandlers(const CallExpr *E,
+                                             const Function *Func) {
+  if (!CurrentTry->CallTries)
+    return this->emitCall(Func, 0, E);
+  if (!this->emitTryCall(Func, CurrentTry->CallTries, E))
+    return false;
+
+  unsigned Index = 0;
+  for (TryScope *T = CurrentTry; T && T->CallTries; T = T->Parent) {
+    const CXXTryStmt *Try = T->Try;
+    for (unsigned I = 0; I != Try->getNumHandlers(); ++I) {
+      ++Index;
+      const CXXCatchStmt *Handler = Try->getHandler(I);
+      QualType Type = Handler->getCaughtType();
+      if (!Type.isNull() && (!Type->isBuiltinType() || !Type->isIntegerType()))
+        continue;
+
+      uint32_t Next = this->getLabel();
+      if (!this->emitDup(PT_Uint32, E) || !this->emitConstUint32(Index, E) ||
+          !this->emitEQ(PT_Uint32, E) || !this->jumpFalse(Next, E) ||
+          !this->emitPop(PT_Uint32, E))
+        return false;
+      if (!emitCatch(E, T, Handler, {E, ExceptionObject::FromCall}))
+        return false;
+      this->emitLabel(Next);
+    }
+  }
+  return this->emitPop(PT_Uint32, E);
+}
 
 template <class Emitter>
 bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
@@ -7674,6 +7754,9 @@ bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
 template <class Emitter>
 bool Compiler<Emitter>::emitIntegerThrow(const CXXThrowExpr *E,
                                          ExceptionObject Object) {
+  if (Object.fromCall())
+    return this->emitUncaughtException(E);
+
   const Expr *Operand = Object.Operand;
   for (TryScope *T = CurrentTry; T; T = T->Parent) {
     const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
@@ -7702,34 +7785,13 @@ bool Compiler<Emitter>::emitIntegerThrow(const CXXThrowExpr *E,
         return false;
     }
 
-    // Transfer ownership only if we leave the owning handler. A nested
-    // try-block inside that handler can catch the same exception again.
-    for (auto *C = VarScope; C != T->OuterScope; C = C->getParent()) {
-      if (C == Object.Owner)
-        Object.Owner = nullptr;
-      else if (!C->destroyLocals(E))
-        return false;
-    }
-
-    auto [It, Inserted] = T->Handlers.try_emplace(Handler);
-    auto &Target = It->second;
-    if (Inserted)
-      Target.Label = this->getLabel();
-    if (llvm::none_of(Target.Objects, [&](const auto &Other) {
-          return Other.Offset == Object.Offset;
-        }))
-      Target.Objects.push_back(Object);
-
-    if (const VarDecl *VD = Handler->getExceptionDecl()) {
-      if (VD->getType()->isReferenceType()) {
-        if (!this->emitGetPtrLocal(Object.Offset, E))
-          return false;
-      } else if (!this->emitGetLocal(PT, Object.Offset, E))
-        return false;
-    }
-    return this->emitConstUint32(Object.Offset, E) &&
-           this->jump(Target.Label, E);
+    return emitCatch(E, T, Handler, Object);
   }
+
+  if (E->getSubExpr() && CompilingFunction->getReturnType()->isVoidType() &&
+      !isa<CXXConstructorDecl, CXXDestructorDecl>(CompilingFunction))
+    return this->visit(Operand) && this->emitPropagateException(Operand, E) &&
+           this->emitCleanup() && this->emitRet(classifyPrim(Operand), E);
 
   return (!E->getSubExpr() || this->discard(Operand)) &&
          this->emitUncaughtException(E);
@@ -7741,6 +7803,11 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
     return this->visitStmt(S->getTryBlock());
 
   TryScope T{S, VarScope, CurrentTry, {}};
+  if (CompilingFunction &&
+      !(isa<CXXConstructorDecl, CXXDestructorDecl>(CompilingFunction) &&
+        CompilingFunction->getBody() == S))
+    T.CallTries = new (P)
+        IntegerExceptionScope{S, CurrentTry ? CurrentTry->CallTries : nullptr};
   {
     llvm::SaveAndRestore ActiveTry(CurrentTry, &T);
     if (!this->visitStmt(S->getTryBlock()))

@@ -335,3 +335,109 @@ static_assert(escaping_rethrow(true) == 0);
 // cxx26-error@-1 {{static assertion expression is not an integral constant expression}}
 // cxx26-note@-2 {{in call to 'escaping_rethrow(true)'}}
 #endif
+
+struct Guard {
+  int &trace;
+  int digit;
+  constexpr ~Guard() { trace = trace * 10 + digit; }
+};
+
+constexpr void raise_int(int x, int &trace) {
+  Guard callee{trace, 1};
+  if (x)
+    throw x; // cxx23-note {{subexpression not valid in a constant expression}}
+}
+
+constexpr int catch_call(int x) {
+  int trace = 0;
+  try {
+    Guard caller{trace, 2};
+    raise_int(x, trace); // cxx23-note {{in call to 'raise_int(42, trace)'}}
+    trace = trace * 10 + 4;
+  } catch (long) {
+    return -1;
+  } catch (int n) {
+    trace = trace * 10 + 3;
+    return trace == 123 ? n : -2;
+  } catch (...) {
+    return -3;
+  }
+  return trace;
+}
+static_assert(catch_call(0) == 142);
+static_assert(catch_call(42) == 42);
+// cxx23-error@-1 {{static assertion expression is not an integral constant expression}}
+// cxx23-note@-2 {{in call to 'catch_call(42)'}}
+
+#if __cplusplus > 202302L
+constexpr void raise_number(bool wide) noexcept(false) {
+  if (wide)
+    throw ~0ULL;
+  throw short(42); // cxx26-note {{uncaught exception}}
+}
+
+constexpr int fallback(bool wide) {
+  try {
+    try {
+      raise_number(wide);
+    } catch (int) {
+      return -1;
+    } catch (const unsigned long long n) {
+      return n == ~0ULL ? 1 : -2;
+    }
+  } catch (...) {
+    return 2;
+  }
+  return 0;
+}
+static_assert(fallback(true) == 1);
+static_assert(fallback(false) == 2);
+
+constexpr int shared_handler(bool call) {
+  try {
+    try {
+      if (call)
+        raise_number(false);
+      throw 1;
+    } catch (...) {
+      if (call)
+        return 42;
+      throw;
+    }
+  } catch (int n) {
+    return n;
+  }
+}
+static_assert(shared_handler(true) == 42);
+static_assert(shared_handler(false) == 1);
+
+constexpr int unmatched_call() {
+  try {
+    raise_number(false); // cxx26-note {{in call to 'raise_number(false)'}}
+  } catch (int) {
+    return -1;
+  }
+  return 0;
+}
+static_assert(unmatched_call() == 0);
+// cxx26-error@-1 {{static assertion expression is not an integral constant expression}}
+// cxx26-note@-2 {{in call to 'unmatched_call()'}}
+
+constexpr void nonthrowing(bool b) noexcept {
+  if (b)
+    throw 1; // cxx26-note {{uncaught exception}}
+}
+
+constexpr int call_noexcept(bool b) {
+  try {
+    nonthrowing(b); // cxx26-note {{in call to 'nonthrowing(true)'}}
+  } catch (...) {
+    return 1;
+  }
+  return 0;
+}
+static_assert(call_noexcept(false) == 0);
+static_assert(call_noexcept(true) == 1);
+// cxx26-error@-1 {{static assertion expression is not an integral constant expression}}
+// cxx26-note@-2 {{in call to 'call_noexcept(true)'}}
+#endif

@@ -389,8 +389,10 @@ C++23, informally referred to as C++26.</p>
       <summary>Clang 24 (Partial)</summary>
       In this fork, both constant evaluators support standalone throws and
       rethrows of built-in integers caught by value, by lvalue reference, or
-      by <code>catch (...)</code> in the same function. Propagation across
-      calls is not supported.
+      by <code>catch (...)</code> in the same function. A standalone direct
+      call to a potentially throwing <code>constexpr void</code> function
+      can propagate a fresh integer exception to a by-value handler or
+      <code>catch (...)</code> in its immediate caller.
     </details>
   </td>
  </tr>

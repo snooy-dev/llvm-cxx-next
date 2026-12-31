@@ -111,6 +111,9 @@ bool CallVar(InterpState &S, CodePtr OpPC, const Function *Func,
              uint32_t VarArgSize);
 bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
           uint32_t VarArgSize);
+bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
+             const IntegerExceptionScope *TryBlocks);
+bool PropagateException(InterpState &S, CodePtr OpPC, const Expr *Operand);
 bool CallVirt(InterpState &S, CodePtr OpPC, const Function *Func,
               uint32_t VarArgSize);
 bool CallBI(InterpState &S, CodePtr OpPC, const CallExpr *CE,

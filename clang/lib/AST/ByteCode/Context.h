@@ -26,6 +26,7 @@ class FunctionDecl;
 class VarDecl;
 class APValue;
 class BlockExpr;
+struct IntegerExceptionScope;
 
 namespace interp {
 class Function;
