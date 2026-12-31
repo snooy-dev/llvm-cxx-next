@@ -1343,7 +1343,8 @@ LinkageInfo LinkageComputer::getLVForClosure(const DeclContext *DC,
   else if (isa<ParmVarDecl>(ContextDecl))
     Owner =
         dyn_cast<NamedDecl>(ContextDecl->getDeclContext()->getRedeclContext());
-  else if (isa<ImplicitConceptSpecializationDecl>(ContextDecl)) {
+  else if (isa<ImplicitConceptSpecializationDecl, CXXExpansionStmtDecl>(
+               ContextDecl)) {
     // Replace with the concept's owning decl, which is either a namespace or a
     // TU, so this needs a dyn_cast.
     Owner = dyn_cast<NamedDecl>(ContextDecl->getDeclContext());
@@ -2563,6 +2564,18 @@ bool VarDecl::isUsableInConstantExpressions(const ASTContext &Context) const {
       !Context.getLangOpts().CPlusPlus11 && !DefVD->hasICEInitializer(Context))
     return false;
   return true;
+}
+
+const VarDecl *VarDecl::getLocalConstexprReferent() const {
+  if (!isConstexpr() || !getType()->isReferenceType() || !hasLocalStorage() ||
+      !getLangOpts().CPlusPlus26 || !hasConstantInitialization())
+    return nullptr;
+  const APValue *V = evaluateValue();
+  if (!V || !V->isLValue())
+    return nullptr;
+  const auto *Base = V->getLValueBase().dyn_cast<const ValueDecl *>();
+  const auto *Object = dyn_cast_if_present<VarDecl>(Base);
+  return Object && Object->hasLocalStorage() ? Object : nullptr;
 }
 
 /// Convert the initializer for this declaration to the elaborated EvaluatedStmt

@@ -7884,9 +7884,11 @@ ExprResult Sema::ActOnFinishFullExpr(Expr *FE, SourceLocation CC,
         return ExprError();
     }
 
-    FullExpr = CheckPlaceholderExpr(FullExpr.get());
-    if (FullExpr.isInvalid())
-      return ExprError();
+    if (FullExpr.get()->hasPlaceholderType()) {
+      FullExpr = CheckPlaceholderExpr(FullExpr.get());
+      if (FullExpr.isInvalid())
+        return ExprError();
+    }
 
     FullExpr = IgnoredValueConversions(FullExpr.get());
     if (FullExpr.isInvalid())

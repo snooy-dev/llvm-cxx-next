@@ -2478,6 +2478,15 @@ static bool isCapturingReferenceToHostVarInCUDADeviceLambda(const Sema &S,
   return false;
 }
 
+// C++26 [expr.const.init]: a reference bound to an automatic object is
+// constexpr-representable only within the same function parameter scope.
+static bool isUsableReference(const Sema &S, const VarDecl *VD) {
+  return VD->isUsableInConstantExpressions(S.Context) &&
+         (!VD->getLocalConstexprReferent() ||
+          VD->getDeclContext()->getEnclosingFunction() ==
+              S.CurContext->getEnclosingFunction());
+}
+
 NonOdrUseReason Sema::getNonOdrUseReasonInCurrentContext(ValueDecl *D) {
   // A declaration named in an unevaluated operand never constitutes an odr-use.
   if (isUnevaluatedContext())
@@ -2497,7 +2506,7 @@ NonOdrUseReason Sema::getNonOdrUseReasonInCurrentContext(ValueDecl *D) {
     if (VD->getType()->isReferenceType() &&
         !(getLangOpts().OpenMP && OpenMP().isOpenMPCapturedDecl(D)) &&
         !isCapturingReferenceToHostVarInCUDADeviceLambda(*this, VD) &&
-        VD->isUsableInConstantExpressions(Context))
+        isUsableReference(*this, VD))
       return NOUR_Constant;
   }
 
@@ -5292,7 +5301,8 @@ ExprResult Sema::ActOnArraySubscriptExpr(Scope *S, Expr *base,
   // resolution for the operator overload should get the first crack
   // at the overload.
   bool IsMSPropertySubscript = false;
-  if (base->getType()->isNonOverloadPlaceholderType()) {
+  if (base->getType()->isNonOverloadPlaceholderType() ||
+      isUnresolvedExpansionVariable(base)) {
     IsMSPropertySubscript = isMSPropertySubscriptExpr(*this, base);
     if (!IsMSPropertySubscript) {
       ExprResult result = CheckPlaceholderExpr(base);
@@ -6793,7 +6803,8 @@ bool Sema::CheckArgsForPlaceholders(MultiExprArg args) {
   // dying at the first failure.
   bool hasInvalid = false;
   for (size_t i = 0, e = args.size(); i != e; i++) {
-    if (isPlaceholderToRemoveAsArg(args[i]->getType())) {
+    if (isPlaceholderToRemoveAsArg(args[i]->getType()) ||
+        isUnresolvedExpansionVariable(args[i])) {
       ExprResult result = CheckPlaceholderExpr(args[i]);
       if (result.isInvalid()) hasInvalid = true;
       else args[i] = result.get();
@@ -7141,7 +7152,8 @@ ExprResult Sema::BuildCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
       return CallExpr::Create(Context, Fn, /*Args=*/{}, Context.VoidTy,
                               VK_PRValue, RParenLoc, CurFPFeatureOverrides());
     }
-    if (Fn->getType() == Context.PseudoObjectTy) {
+    if (Fn->getType() == Context.PseudoObjectTy ||
+        isUnresolvedExpansionVariable(Fn)) {
       ExprResult result = CheckPlaceholderExpr(Fn);
       if (result.isInvalid()) return ExprError();
       Fn = result.get();
@@ -7969,7 +7981,8 @@ ExprResult Sema::BuildInitList(SourceLocation LBraceLoc,
   // Immediately handle non-overload placeholders.  Overloads can be
   // resolved contextually, but everything else here can't.
   for (unsigned I = 0, E = InitArgList.size(); I != E; ++I) {
-    if (InitArgList[I]->getType()->isNonOverloadPlaceholderType()) {
+    if (InitArgList[I]->getType()->isNonOverloadPlaceholderType() ||
+        isUnresolvedExpansionVariable(InitArgList[I])) {
       ExprResult result = CheckPlaceholderExpr(InitArgList[I]);
 
       // Ignore failures; dropping the entire initializer list because
@@ -16741,7 +16754,8 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
         return ExprError();
       }
     }
-
+  }
+  if (LHSExpr->hasPlaceholderType() || isUnresolvedExpansionVariable(LHSExpr)) {
     ExprResult LHS = CheckPlaceholderExpr(LHSExpr);
     if (LHS.isInvalid()) return ExprError();
     LHSExpr = LHS.get();
@@ -16765,7 +16779,8 @@ ExprResult Sema::BuildBinOp(Scope *S, SourceLocation OpLoc,
     if (getLangOpts().CPlusPlus && pty->getKind() == BuiltinType::Overload &&
         LHSExpr->getType()->isOverloadableType())
       return BuildOverloadedBinOp(*this, S, OpLoc, Opc, LHSExpr, RHSExpr);
-
+  }
+  if (RHSExpr->hasPlaceholderType() || isUnresolvedExpansionVariable(RHSExpr)) {
     ExprResult resolvedRHS = CheckPlaceholderExpr(RHSExpr);
     if (!resolvedRHS.isUsable()) return ExprError();
     RHSExpr = resolvedRHS.get();
@@ -17190,8 +17205,8 @@ ExprResult Sema::BuildUnaryOp(Scope *S, SourceLocation OpLoc,
          pty->getKind() == BuiltinType::UnknownAny ||
          pty->getKind() == BuiltinType::BoundMember))
       return CreateBuiltinUnaryOp(OpLoc, Opc, Input);
-
-    // Anything else needs to be handled now.
+  }
+  if (Input->hasPlaceholderType() || isUnresolvedExpansionVariable(Input)) {
     ExprResult Result = CheckPlaceholderExpr(Input);
     if (Result.isInvalid()) return ExprError();
     Input = Result.get();
@@ -21347,12 +21362,11 @@ static void DoMarkPotentialCapture(Sema &SemaRef, SourceLocation Loc,
       // Add it to the list of potential captures that will be analyzed
       // later (ActOnFinishFullExpr) for eventual capture and odr-use marking
       // unless the variable is a reference that was initialized by a constant
-      // expression (this will never need to be captured or odr-used).
+      // expression and is usable in constant expressions here.
       //
       // FIXME: We can simplify this a lot after implementing P0588R1.
       assert(E && "Capture variable should be used in an expression.");
-      if (!Var->getType()->isReferenceType() ||
-          !VD->isUsableInConstantExpressions(SemaRef.Context))
+      if (!Var->getType()->isReferenceType() || !isUsableReference(SemaRef, VD))
         LSI->addPotentialCapture(E->IgnoreParens());
     }
   }
@@ -22640,6 +22654,9 @@ static ExprResult diagnoseUnknownAnyExpr(Sema &S, Expr *E) {
 }
 
 ExprResult Sema::CheckPlaceholderExpr(Expr *E) {
+  if (isUnresolvedExpansionVariable(E))
+    return ResolveExpansionVariable(E);
+
   const BuiltinType *placeholderType = E->getType()->getAsPlaceholderType();
   if (!placeholderType) return E;
 

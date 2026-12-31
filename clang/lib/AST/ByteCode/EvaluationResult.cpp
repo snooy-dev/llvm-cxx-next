@@ -357,7 +357,8 @@ static bool lvalFields(InterpState &S, const ASTContext &Ctx, PtrView Ptr,
 static bool lval(InterpState &S, const ASTContext &Ctx, const Pointer &Ptr,
                  QualType PtrType, SourceInfo Info,
                  ConstantExprKind ConstexprKind,
-                 llvm::SmallPtrSet<const Block *, 4> &CheckedBlocks) {
+                 llvm::SmallPtrSet<const Block *, 4> &CheckedBlocks,
+                 const ValueDecl *InitializingDecl = nullptr) {
   if (Ptr.isFunctionPointer())
     return checkFunctionPtr(S, Ptr, PtrType, Info, ConstexprKind);
 
@@ -370,7 +371,17 @@ static bool lval(InterpState &S, const ASTContext &Ctx, const Pointer &Ptr,
   bool IsReferenceType = PtrType->isReferenceType();
   bool IsSubObj = !Ptr.isRoot() || (Ptr.inArray() && !Ptr.isArrayRoot());
 
-  if (!isGlobalLValue(Ptr)) {
+  if (canBindConstexprReferenceToLocal(S.getLangOpts(), InitializingDecl,
+                                       BaseVD) &&
+      Ptr.isBlockPointer() && Ptr.isLive() &&
+      !S.lifetimeStartedInEvaluation(Ptr.block())) {
+    if (Ptr.isOnePastEnd()) {
+      S.FFDiag(Info, diag::note_constexpr_past_end, 1)
+          << IsSubObj << true << BaseVD;
+      S.Note(BaseVD->getLocation(), diag::note_declared_at);
+      return false;
+    }
+  } else if (!isGlobalLValue(Ptr)) {
     if (S.getLangOpts().CPlusPlus11) {
       S.FFDiag(Info, diag::note_constexpr_non_global, 1)
           << IsReferenceType << IsSubObj << !!BaseVD << BaseVD;
@@ -635,7 +646,7 @@ bool EvaluationResult::checkLValue(InterpState &S, const Pointer &Ptr,
 
   llvm::SmallPtrSet<const Block *, 4> CheckedBlocks;
   if (!lval(S, Ctx.getASTContext(), Ptr, SourceType, Info, ConstexprKind,
-            CheckedBlocks)) {
+            CheckedBlocks, Source.asValueDecl())) {
     return false;
   }
 

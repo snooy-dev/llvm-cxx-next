@@ -2091,13 +2091,29 @@ void CodeGenFunction::EmitAutoVarInit(const AutoVarEmission &emission) {
   if (isTrivialInitializer(Init))
     return initializeWhatIsTechnicallyUninitialized(Loc);
 
+  // Re-evaluating the initializer at run time could select a different
+  // referent, for example when the initializer uses 'if consteval'.
+  if (const VarDecl *Base = D.getLocalConstexprReferent()) {
+    Address Addr = GetAddrOfLocalVar(Base);
+    CharUnits Offset = D.getEvaluatedValue()->getLValueOffset();
+    if (!Offset.isZero())
+      Addr = Builder.CreateConstInBoundsByteGEP(Addr.withElementType(Int8Ty),
+                                                Offset);
+    PGO->markStmtMaybeUsed(Init);
+    return EmitStoreThroughLValue(RValue::get(Addr.emitRawPointer(*this)),
+                                  MakeAddrLValue(Loc, type), true);
+  }
+
   llvm::Constant *constant = nullptr;
   if (emission.ConstantAggregateInitializer ||
       D.mightBeUsableInConstantExpressions(getContext())) {
     assert(!capturedByInit && "constant init contains a capturing block?");
     if (emission.ConstantAggregateInitializer)
       constant = emission.ConstantAggregateInitializer;
-    else
+    // A constant range address does not account for the destruction of
+    // temporaries whose lifetime extends to the end of the loop.
+    else if (!D.isCXXForRangeImplicitVar() || !type->isReferenceType() ||
+             !isa<ExprWithCleanups>(Init->IgnoreParens()))
       constant = ConstantEmitter(*this).tryEmitAbstractForInitializer(D);
     if (constant && !constant->isNullValue() &&
         (trivialAutoVarInit !=
