@@ -536,6 +536,11 @@ class CFGBuilder {
   // Current position in local scope.
   LocalScope::const_iterator ScopePos;
 
+  // [class.temporary] An expansion can extend the lifetimes of temporaries
+  // other than the object to which the range reference binds.
+  llvm::SmallPtrSet<const VarDecl *, 2> ExpansionRanges;
+  const VarDecl *DestroyingRange = nullptr;
+
   // LabelMap records the mapping from Label expressions to their jump targets.
   using LabelMapTy = llvm::DenseMap<LabelDecl *, JumpTarget>;
   LabelMapTy LabelMap;
@@ -744,7 +749,9 @@ private:
   CFGBlock *VisitCXXOperatorCallExprForTemporaryDtors(CXXOperatorCallExpr *E,
                                                       TempDtorContext &Context);
   CFGBlock *VisitCXXBindTemporaryExprForTemporaryDtors(
-      CXXBindTemporaryExpr *E, bool ExternallyDestructed, TempDtorContext &Context);
+      CXXBindTemporaryExpr *E, bool ExternallyDestructed,
+      TempDtorContext &Context,
+      const MaterializeTemporaryExpr *Extended = nullptr);
   CFGBlock *
   VisitConditionalOperatorForTemporaries(AbstractConditionalOperator *E,
                                          bool ExternallyDestructed,
@@ -918,8 +925,9 @@ private:
     B->appendStmt(ME, cfg->getBumpVectorContext());
   }
 
-  void appendTemporaryDtor(CFGBlock *B, CXXBindTemporaryExpr *E) {
-    B->appendTemporaryDtor(E, cfg->getBumpVectorContext());
+  void appendTemporaryDtor(CFGBlock *B, CXXBindTemporaryExpr *E,
+                           const MaterializeTemporaryExpr *Extended) {
+    B->appendTemporaryDtor(E, cfg->getBumpVectorContext(), Extended);
   }
 
   void appendAutomaticObjDtor(CFGBlock *B, VarDecl *VD, Stmt *S) {
@@ -1899,8 +1907,8 @@ CFGBlock *CFGBuilder::addInitializer(CXXCtorInitializer *I) {
 
 /// Retrieve the type of the temporary object whose lifetime was
 /// extended by a local reference with the given initializer.
-static QualType getReferenceInitTemporaryType(const Expr *Init,
-                                              bool *FoundMTE = nullptr) {
+static QualType getReferenceInitTemporaryType(
+    const Expr *Init, const MaterializeTemporaryExpr **FoundMTE = nullptr) {
   while (true) {
     // Skip parentheses.
     Init = Init->IgnoreParens();
@@ -1916,7 +1924,7 @@ static QualType getReferenceInitTemporaryType(const Expr *Init,
           = dyn_cast<MaterializeTemporaryExpr>(Init)) {
       Init = MTE->getSubExpr();
       if (FoundMTE)
-        *FoundMTE = true;
+        *FoundMTE = MTE;
       continue;
     }
 
@@ -2020,6 +2028,11 @@ void CFGBuilder::addAutomaticObjDestruction(
     // non-trivial destructors and trivial objects.
     if (BuildOpts.AddLifetime)
       appendLifetimeEnds(Block, VD, S);
+    if (ExpansionRanges.contains(VD)) {
+      SaveAndRestore<const VarDecl *> SaveRange(DestroyingRange, VD);
+      TempDtorContext Context;
+      VisitForTemporaries(VD->getInit(), true, Context);
+    }
     if (BuildOpts.AddImplicitDtors && !hasTrivialDestructor(VD))
       appendAutomaticObjDtor(Block, VD, S);
     if (VD->hasAttr<CleanupAttr>())
@@ -2212,9 +2225,19 @@ LocalScope* CFGBuilder::addLocalScopeForDeclStmt(DeclStmt *DS,
       !BuildOpts.AddScopes)
     return Scope;
 
-  for (auto *DI : DS->decls())
-    if (VarDecl *VD = dyn_cast<VarDecl>(DI))
-      Scope = addLocalScopeForVarDecl(VD, Scope);
+  for (auto *DI : DS->decls()) {
+    auto *VD = dyn_cast<VarDecl>(DI);
+    if (!VD)
+      continue;
+    Scope = addLocalScopeForVarDecl(VD, Scope);
+
+    // VisitDeclSubExpr initializes the holding variables after the
+    // decomposition, so destroy them first in reverse binding order.
+    if (const auto *DD = dyn_cast<DecompositionDecl>(VD))
+      for (auto *BD : DD->flat_bindings())
+        if (auto *HoldingVar = BD->getHoldingVar())
+          Scope = addLocalScopeForVarDecl(HoldingVar, Scope);
+  }
   return Scope;
 }
 
@@ -2243,7 +2266,7 @@ bool CFGBuilder::hasTrivialDestructor(const VarDecl *VD) const {
     }
 
     // Lifetime-extending a temporary?
-    bool FoundMTE = false;
+    const MaterializeTemporaryExpr *FoundMTE = nullptr;
     QT = getReferenceInitTemporaryType(Init, &FoundMTE);
     if (!FoundMTE)
       return true;
@@ -2281,7 +2304,7 @@ LocalScope* CFGBuilder::addLocalScopeForVarDecl(VarDecl *VD,
     return Scope;
 
   if (!BuildOpts.AddLifetime && !BuildOpts.AddScopes &&
-      !needsAutomaticDestruction(VD)) {
+      !needsAutomaticDestruction(VD) && !ExpansionRanges.contains(VD)) {
     assert(BuildOpts.AddImplicitDtors);
     return Scope;
   }
@@ -4880,6 +4903,20 @@ CFGBlock *CFGBuilder::VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S) {
   // [stmt.expand] The preamble encloses all instantiations and runs even
   // when the expansion is empty.
   SaveAndRestore save_scope_pos(ScopePos);
+  if (S->shouldApplyLifetimeExtensionToPreamble() &&
+      BuildOpts.AddImplicitDtors && BuildOpts.AddTemporaryDtors) {
+    // Use the instantiated preamble, which can differ from the pattern in
+    // a nested expansion. An optional init-statement precedes either the
+    // decomposition or the pair of range and begin declarations.
+    auto Preamble = S->getPreambleStmts();
+    auto *Range =
+        cast<VarDecl>(cast<DeclStmt>(Preamble.back())->getSingleDecl());
+    if (!isa<DecompositionDecl>(Range))
+      Range = cast<VarDecl>(
+          cast<DeclStmt>(Preamble.drop_back().back())->getSingleDecl());
+    if (isa<ExprWithCleanups>(Range->getInit()->IgnoreParens()))
+      ExpansionRanges.insert(Range);
+  }
   for (Stmt *Init : S->getPreambleStmts())
     addLocalScopeForStmt(Init);
   addAutomaticObjHandling(ScopePos, save_scope_pos.get(), S);
@@ -5255,6 +5292,16 @@ tryAgain:
 
     case Stmt::MaterializeTemporaryExprClass: {
       const MaterializeTemporaryExpr* MTE = cast<MaterializeTemporaryExpr>(E);
+      if (DestroyingRange && MTE->getExtendingDecl() == DestroyingRange) {
+        // A directly bound temporary already has a CFGAutomaticObjDtor.
+        const MaterializeTemporaryExpr *Direct = nullptr;
+        getReferenceInitTemporaryType(DestroyingRange->getInit(), &Direct);
+        auto *BTE = dyn_cast<CXXBindTemporaryExpr>(
+            MTE->getSubExpr()->IgnoreParenCasts());
+        if (MTE != Direct && BTE && BTE->getType()->isRecordType())
+          return VisitCXXBindTemporaryExprForTemporaryDtors(BTE, false, Context,
+                                                            MTE);
+      }
       ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
@@ -5408,10 +5455,13 @@ CFGBlock *CFGBuilder::VisitCXXOperatorCallExprForTemporaryDtors(
 }
 
 CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
-    CXXBindTemporaryExpr *E, bool ExternallyDestructed, TempDtorContext &Context) {
+    CXXBindTemporaryExpr *E, bool ExternallyDestructed,
+    TempDtorContext &Context, const MaterializeTemporaryExpr *Extended) {
   // First add destructors for temporaries in subexpression.
   // Because VisitCXXBindTemporaryExpr calls setDestructed:
   CFGBlock *B = VisitForTemporaries(E->getSubExpr(), true, Context);
+  if (DestroyingRange && !Extended)
+    return B;
   if (!ExternallyDestructed && BuildOpts.AddImplicitDtors &&
       BuildOpts.AddTemporaryDtors) {
     // If lifetime of temporary is not prolonged (by assigning to constant
@@ -5437,7 +5487,7 @@ CFGBlock *CFGBuilder::VisitCXXBindTemporaryExprForTemporaryDtors(
     if (Context.needsTempDtorBranch()) {
       Context.setDecisionPoint(Succ, E);
     }
-    appendTemporaryDtor(Block, E);
+    appendTemporaryDtor(Block, E, Extended);
     B = Block;
   }
   return B;

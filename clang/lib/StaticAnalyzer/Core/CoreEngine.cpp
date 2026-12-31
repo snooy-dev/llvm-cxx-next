@@ -565,8 +565,13 @@ ExplodedNode *CoreEngine::makeNode(const ProgramPoint &Loc,
                                    ExplodedNode *Pred, bool MarkAsSink) const {
   bool IsPO = State->isPosteriorlyOverconstrained();
 
+  // Expansion instantiations can share AST nodes. Even with identical state,
+  // distinct occurrences of a statement have different continuations.
+  ProgramPoint Point = Loc;
+  if (Loc.getAs<StmtPoint>() && ExprEng.getCurrBlock())
+    Point = Loc.withElementRef(ExprEng.getCFGElementRef());
   bool IsNew;
-  ExplodedNode *N = G.getNode(Loc, State, MarkAsSink || IsPO, &IsNew);
+  ExplodedNode *N = G.getNode(Point, State, MarkAsSink || IsPO, &IsNew);
   N->addPredecessor(Pred, G);
 
   return (IsNew && !IsPO) ? N : nullptr;
@@ -608,7 +613,7 @@ void CoreEngine::enqueueStmtNode(ExplodedNode *N,
   CFGStmt CS = (*Block)[Idx].castAs<CFGStmt>();
   PostStmt Loc(CS.getStmt(), N->getStackFrame());
 
-  if (Loc == N->getLocation().withTag(nullptr)) {
+  if (Loc == N->getLocation().withTag(nullptr).withElementRef({nullptr, 0})) {
     // Note: 'N' should be a fresh node because otherwise it shouldn't be
     // a member of Deferred.
     WList->enqueue(N, Block, Idx+1);

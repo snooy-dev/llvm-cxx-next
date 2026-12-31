@@ -138,6 +138,11 @@ public:
                         NewTag, getElementRef());
   }
 
+  ProgramPoint withElementRef(CFGBlock::ConstCFGElementRef Ref) const {
+    return ProgramPoint(getData1(), getData2(), getKind(), getStackFrame(),
+                        getTag(), Ref);
+  }
+
   /// Convert to the specified ProgramPoint type, asserting that this
   /// ProgramPoint is of the desired type.
   template<typename T>

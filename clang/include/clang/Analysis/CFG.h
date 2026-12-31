@@ -552,12 +552,17 @@ private:
   }
 };
 
-/// Represents C++ object destructor implicitly generated at the end of full
-/// expression for temporary object.
+/// Represents the destructor of a temporary at the end of a full-expression
+/// or at the end of its extended lifetime.
 class CFGTemporaryDtor : public CFGImplicitDtor {
 public:
-  CFGTemporaryDtor(const CXXBindTemporaryExpr *expr)
-      : CFGImplicitDtor(TemporaryDtor, expr, nullptr) {}
+  CFGTemporaryDtor(const CXXBindTemporaryExpr *expr,
+                   const MaterializeTemporaryExpr *Extended = nullptr)
+      : CFGImplicitDtor(TemporaryDtor, expr, Extended) {}
+
+  const MaterializeTemporaryExpr *getLifetimeExtendedTemporary() const {
+    return static_cast<const MaterializeTemporaryExpr *>(Data2.getPointer());
+  }
 
   const CXXBindTemporaryExpr *getBindTemporaryExpr() const {
     return static_cast<const CXXBindTemporaryExpr *>(Data1.getPointer());
@@ -1237,8 +1242,9 @@ public:
     Elements.push_back(CFGMemberDtor(FD), C);
   }
 
-  void appendTemporaryDtor(CXXBindTemporaryExpr *E, BumpVectorContext &C) {
-    Elements.push_back(CFGTemporaryDtor(E), C);
+  void appendTemporaryDtor(CXXBindTemporaryExpr *E, BumpVectorContext &C,
+                           const MaterializeTemporaryExpr *Extended = nullptr) {
+    Elements.push_back(CFGTemporaryDtor(E, Extended), C);
   }
 
   void appendAutomaticObjDtor(VarDecl *VD, Stmt *S, BumpVectorContext &C) {

@@ -1721,6 +1721,10 @@ void ExprEngine::ProcessTemporaryDtor(const CFGTemporaryDtor D,
     MR = V->getAsRegion();
   }
 
+  // The expansion's range reference can refer to a different object.
+  if (const auto *MTE = D.getLifetimeExtendedTemporary())
+    MR = State->getSVal(MTE, SF).getAsRegion();
+
   // If copy elision has occurred, and the constructor corresponding to the
   // destructor was elided, we need to skip the destructor as well.
   if (isDestructorElided(State, BTE, SF)) {

@@ -83,6 +83,8 @@ int main() {
 // CHECK-NEXT:  13: decomposition-a-b
 // CHECK-NEXT:  14: [B4.12]([B4.13])
 // CHECK-NEXT:  15: std::tuple_element<1UL, std::pair<int, int>>::type b = get<1UL>(decomposition-a-b);
-// CHECK-NEXT:  16: [B4.5] (Lifetime ends)
+// CHECK-NEXT:  16: [B4.15] (Lifetime ends)
+// CHECK-NEXT:  17: [B4.10] (Lifetime ends)
+// CHECK-NEXT:  18: [B4.5] (Lifetime ends)
 // CHECK-NEXT:   Preds (1): B2
 // CHECK-NEXT:   Succs (1): B3

@@ -38,6 +38,21 @@ void ExprEngine::VisitMaterializeTemporaryExpr(
   const StackFrame *SF = Pred->getStackFrame();
 
   State = createTemporaryRegionIfNeeded(State, SF, TempExpr, MTE);
+
+  // An aggregate without a constructor gets its region at materialization.
+  // Replace the unknown target recorded by VisitCXXBindTemporaryExpr so the
+  // destructor can access the initialized object.
+  if (MTE->getStorageDuration() == SD_FullExpression) {
+    if (const auto *BTE =
+            dyn_cast<CXXBindTemporaryExpr>(TempExpr->IgnoreParenCasts());
+        BTE && BTE->getType()->isRecordType() &&
+        isa<InitListExpr>(BTE->getSubExpr())) {
+      auto Target = getObjectUnderConstruction(State, BTE, SF);
+      if (Target && Target->isUnknown())
+        State =
+            addObjectUnderConstruction(State, BTE, SF, State->getSVal(MTE, SF));
+    }
+  }
   Dst.insert(Engine.makePostStmtNode(MTE, State, Pred));
 }
 
