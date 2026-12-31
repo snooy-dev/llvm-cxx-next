@@ -792,8 +792,8 @@ public:
   // element access:
   [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 reference operator[](size_type __i) _NOEXCEPT;
   [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 const_reference operator[](size_type __i) const _NOEXCEPT;
-  [[__nodiscard__]] reference at(size_type __i);
-  [[__nodiscard__]] const_reference at(size_type __i) const;
+  [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 reference at(size_type __i);
+  [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 const_reference at(size_type __i) const;
   [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 reference front() _NOEXCEPT;
   [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 const_reference front() const _NOEXCEPT;
   [[__nodiscard__]] _LIBCPP_CONSTEXPR_SINCE_CXX26 reference back() _NOEXCEPT;
@@ -1546,7 +1546,8 @@ deque<_Tp, _Allocator>::operator[](size_type __i) const _NOEXCEPT {
 }
 
 template <class _Tp, class _Allocator>
-inline typename deque<_Tp, _Allocator>::reference deque<_Tp, _Allocator>::at(size_type __i) {
+inline _LIBCPP_CONSTEXPR_SINCE_CXX26 typename deque<_Tp, _Allocator>::reference
+deque<_Tp, _Allocator>::at(size_type __i) {
   if (__i >= size())
     std::__throw_out_of_range("deque");
   size_type __p = __start_ + __i;
@@ -1554,7 +1555,8 @@ inline typename deque<_Tp, _Allocator>::reference deque<_Tp, _Allocator>::at(siz
 }
 
 template <class _Tp, class _Allocator>
-inline typename deque<_Tp, _Allocator>::const_reference deque<_Tp, _Allocator>::at(size_type __i) const {
+inline _LIBCPP_CONSTEXPR_SINCE_CXX26 typename deque<_Tp, _Allocator>::const_reference
+deque<_Tp, _Allocator>::at(size_type __i) const {
   if (__i >= size())
     std::__throw_out_of_range("deque");
   size_type __p = __start_ + __i;
