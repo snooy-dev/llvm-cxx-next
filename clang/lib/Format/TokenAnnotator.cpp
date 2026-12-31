@@ -3128,9 +3128,32 @@ private:
       return TT_UnaryOperator;
 
     if (PrevToken->Tok.isLiteral() ||
-        PrevToken->isOneOf(tok::r_paren, tok::r_square, tok::kw_true,
-                           tok::kw_false, tok::r_brace)) {
+        PrevToken->isOneOf(tok::r_paren, tok::kw_true, tok::kw_false,
+                           tok::r_brace)) {
       return TT_BinaryOperator;
+    }
+
+    if (PrevToken->is(tok::r_square)) {
+      if (!IsCpp || !PrevToken->closesPackIndex())
+        return TT_BinaryOperator;
+
+      // A pack index can denote a type or an expression. Rule out a
+      // declarator before using the usual pointer and reference heuristics.
+      if (NextToken->Tok.isSimpleTypeSpecifier(LangOpts) ||
+          NextToken->startsPackIndex() ||
+          NextToken->startsSequence(tok::identifier, tok::period)) {
+        return TT_BinaryOperator;
+      }
+
+      const auto *Pack = PrevToken->MatchingParen->getPrevious(tok::identifier);
+      const auto *Before = Pack->getPreviousNonComment();
+      if (Before && Before->isNot(tok::equal) &&
+          Before->isOneOf(TT_UnaryOperator, TT_BinaryOperator, TT_CastRParen,
+                          TT_RangeBasedForLoopColon, tok::kw_requires,
+                          tok::kw_case, tok::kw_sizeof, tok::kw_co_await,
+                          tok::kw_co_return, tok::kw_co_yield)) {
+        return TT_BinaryOperator;
+      }
     }
 
     const FormatToken *NextNonParen = NextToken;
@@ -4893,6 +4916,8 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
       return false;
   }
   if (Right.is(tok::ellipsis) && Left.isNot(TT_StructuredBindingLSquare)) {
+    if (IsCpp && Left.startsPackIndex())
+      return false;
     return Left.Tok.isLiteral() || (Left.is(tok::identifier) && BeforeLeft &&
                                     BeforeLeft->is(tok::kw_case));
   }
@@ -5841,6 +5866,8 @@ bool TokenAnnotator::spaceRequiredBefore(const AnnotatedLine &Line,
   }
   if (Right.is(tok::coloncolon) &&
       Left.isNoneOf(tok::l_brace, tok::comment, tok::l_paren)) {
+    if (IsCpp && Left.closesPackIndex())
+      return false;
     // Put a space between < and :: in vector< ::std::string >
     return (Left.is(TT_TemplateOpener) &&
             ((Style.Standard < FormatStyle::LS_Cpp11) ||

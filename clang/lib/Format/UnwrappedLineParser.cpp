@@ -4235,9 +4235,15 @@ void UnwrappedLineParser::parseConstraintExpression() {
         return;
       }
 
-      // Read identifier with optional template declaration.
+      // A constraint can start with a pack index, e.g. B...[I] or
+      // T...[I]::value. Keep the index inside the requires clause.
       nextToken();
-      if (FormatTok->is(tok::less)) {
+      if (FormatTok->is(tok::ellipsis) &&
+          Tokens->peekNextToken(/*SkipComment=*/true)->is(tok::l_square)) {
+        nextToken();
+        nextToken();
+        parseSquare(/*SkipLambda=*/true);
+      } else if (FormatTok->is(tok::less)) {
         nextToken();
         parseBracedList(/*IsAngleBracket=*/true);
       }

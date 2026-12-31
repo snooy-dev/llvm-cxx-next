@@ -220,7 +220,7 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeRight(
     // `Foo() const override` -> `Foo() const final`
     // `Foo() const volatile override` -> `Foo() const volatile override`
     // `Foo() volatile const final` -> `Foo() const volatile final`
-    if (PreviousCheck->is(tok::r_paren))
+    if (PreviousCheck->is(tok::r_paren) || PreviousCheck->closesPackIndex())
       return true;
 
     // The cases:
@@ -288,6 +288,13 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeRight(
   const FormatToken *TypeToken = LastQual->getNextNonComment();
   if (!TypeToken)
     return Tok;
+
+  // Inserting a qualifier after the pack name would split the pack index.
+  if (TypeToken->startsPackIndex() ||
+      TypeToken->startsSequence(tok::kw_typename, tok::identifier,
+                                tok::ellipsis, tok::l_square)) {
+    return Tok;
+  }
 
   // Stay safe and don't move past macros, also don't bother with sorting.
   if (TypeToken->isPossibleMacro())
@@ -439,15 +446,10 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeLeft(
   // The case `volatile long long const int` -> `const volatile long long int`
   // The case `const long long volatile int` -> `const volatile long long int`
   // The case `long volatile long int const` -> `const volatile long long int`
-  if (TypeToken->isTypeName(LangOpts)) {
-    for (const auto *Prev = TypeToken->Previous;
-         Prev && Prev->is(tok::coloncolon); Prev = Prev->Previous) {
-      TypeToken = Prev;
-      Prev = Prev->Previous;
-      if (!(Prev && Prev->is(tok::identifier)))
-        break;
-      TypeToken = Prev;
-    }
+  // Even known names such as size_t can end a qualified name containing a
+  // pack index. Walk the whole qualified name below.
+  if (TypeToken->isTypeName(LangOpts) &&
+      !TypeToken->endsSequence(tok::identifier, tok::coloncolon)) {
     const FormatToken *LastSimpleTypeSpecifier = TypeToken;
     while (isConfiguredQualifierOrType(
         LastSimpleTypeSpecifier->getPreviousNonComment(),
@@ -514,6 +516,8 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeLeft(
             TypeToken->getPreviousNonComment();
         const FormatToken *const PreColonColon =
             ColonColon->getPreviousNonComment();
+        if (PreColonColon && PreColonColon->closesPackIndex())
+          return Tok;
         if (PreColonColon &&
             PreColonColon->isOneOf(TT_TemplateCloser, tok::identifier)) {
           TypeToken = PreColonColon;
