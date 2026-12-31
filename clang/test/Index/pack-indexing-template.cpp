@@ -13,6 +13,17 @@ template<> auto select<0, long>(long value) { return value; }
 template<int I, class... T> auto forward() -> T...[I];
 
 template<int I, class... T> struct Derived : T...[I] {};
+struct Base {};
+Derived<1, int, Base> derived;
+
+// RUN: %clang_cc1 -std=c++26 -emit-pch %s -o %t.pch
+// RUN: c-index-test -test-load-tu %t.pch all | FileCheck %s --check-prefix=PCH
+// PCH: FunctionTemplate=forward:13:34 Extent=[13:1 - 13:54]
+// PCH: TypeRef=T:13:26 Extent=[13:47 - 13:48]
+// PCH-NEXT: DeclRefExpr=I:13:14 Extent=[13:52 - 13:53]
+// PCH: C++ base class specifier=T...[I]:0:0 [access=public isVirtual=false] Extent=[15:46 - 15:53]
+// PCH-NEXT: TypeRef=T:15:26 Extent=[15:46 - 15:47]
+// PCH-NEXT: DeclRefExpr=I:15:14 Extent=[15:51 - 15:52]
 
 // RUN: c-index-test -cursor-at=%s:1:49 -cursor-at=%s:1:65 -cursor-at=%s:1:70 \
 // RUN:   -cursor-at=%s:2:10 -cursor-at=%s:2:20 -cursor-at=%s:7:41 \
@@ -46,6 +57,7 @@ template<int I, class... T> struct Derived : T...[I] {};
 // RUN: c-index-test -file-refs-at=%s:1:26 -file-refs-at=%s:1:65 \
 // RUN:   -file-refs-at=%s:1:14 -file-refs-at=%s:1:70 -file-refs-at=%s:2:20 \
 // RUN:   -file-refs-at=%s:1:54 -file-refs-at=%s:2:10 \
+// RUN:   -file-refs-at=%s:8:20 -file-refs-at=%s:13:52 \
 // RUN:   -file-refs-at=%s:15:26 -file-refs-at=%s:15:46 \
 // RUN:   -file-refs-at=%s:15:14 -file-refs-at=%s:15:51 \
 // RUN:   -std=c++26 -fno-delayed-template-parsing %s | FileCheck %s --check-prefix=REF
@@ -75,6 +87,12 @@ template<int I, class... T> struct Derived : T...[I] {};
 // REF-NEXT: DeclRefExpr=values:1:54
 // REF-NEXT: ParmDecl=values:1:54 (Definition) =[1:54 - 1:60]
 // REF-NEXT: DeclRefExpr=values:1:54 =[2:10 - 2:16]
+// REF-NEXT: DeclRefExpr=I:7:14
+// REF-NEXT: NonTypeTemplateParameter=I:7:14 (Definition) =[7:14 - 7:15]
+// REF-NEXT: DeclRefExpr=I:7:14 =[8:20 - 8:21]
+// REF-NEXT: DeclRefExpr=I:13:14
+// REF-NEXT: NonTypeTemplateParameter=I:13:14 (Definition) =[13:14 - 13:15]
+// REF-NEXT: DeclRefExpr=I:13:14 =[13:52 - 13:53]
 // REF-NEXT: TemplateTypeParameter=T:15:26 (Definition)
 // REF-NEXT: TemplateTypeParameter=T:15:26 (Definition) =[15:26 - 15:27]
 // REF-NEXT: TypeRef=T:15:26 =[15:46 - 15:47]
