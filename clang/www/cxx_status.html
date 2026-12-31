@@ -384,7 +384,15 @@ C++23, informally referred to as C++26.</p>
  <tr>
   <td>Allowing exception throwing in constant-evaluation</td>
   <td><a href="https://wg21.link/P3068R6">P3068R6</a></td>
-  <td class="none" align="center">No</td>
+  <td class="partial" align="center">
+    <details>
+      <summary>Clang 24 (Partial)</summary>
+      In this fork, both constant evaluators support standalone throws of
+      built-in integers caught by value or by <code>catch (...)</code> in
+      the same function. Reference handlers, rethrows and propagation across
+      calls are not supported.
+    </details>
+  </td>
  </tr>
  <tr>
   <td>Remove Deprecated Array Comparisons from C++26</td>

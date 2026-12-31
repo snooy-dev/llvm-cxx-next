@@ -18,6 +18,7 @@
 #include "Program.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
@@ -6889,6 +6890,8 @@ template <class Emitter> bool Compiler<Emitter>::visitStmt(const Stmt *S) {
     return visitAttributedStmt(cast<AttributedStmt>(S));
   case Stmt::CXXTryStmtClass:
     return visitCXXTryStmt(cast<CXXTryStmt>(S));
+  case Stmt::CXXThrowExprClass:
+    return visitThrowStmt(cast<CXXThrowExpr>(S));
   case Stmt::NullStmtClass:
     return true;
   // Always invalid statements.
@@ -7597,10 +7600,92 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
   return true;
 }
 
+template <class Emitter> struct Compiler<Emitter>::TryScope {
+  const CXXTryStmt *Try;
+  VariableScope<Emitter> *OuterScope;
+  TryScope *Parent;
+  llvm::SmallMapVector<const CXXCatchStmt *, uint32_t, 2> Handlers;
+};
+
+template <class Emitter>
+bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
+  // Only jump from a standalone throw. In a statement expression, the
+  // enclosing expression may have left other operands on the stack.
+  if (!CompilingFunction || InStmtExpr ||
+      !canEvaluateIntegerThrow(Ctx.getLangOpts(), E))
+    return this->discard(E);
+
+  const Expr *Operand = E->getSubExpr();
+  for (TryScope *T = CurrentTry; T; T = T->Parent) {
+    const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
+        Ctx.getASTContext(), T->Try, Operand->getType());
+    if (!Handler)
+      continue;
+
+    // A constructor or destructor function-try-block implicitly rethrows
+    // on reaching the end of a handler.
+    if (isa<CXXConstructorDecl, CXXDestructorDecl>(CompilingFunction) &&
+        CompilingFunction->getBody() == T->Try)
+      return this->discard(E);
+
+    if (const VarDecl *VD = Handler->getExceptionDecl();
+        VD && VD->getType()->isReferenceType())
+      return this->discard(E);
+
+    // Carry the value across scope cleanup on the operand stack. A catch-all
+    // can be reached from throws of different types and needs no value.
+    if (!this->visit(Operand))
+      return false;
+    if (!Handler->getExceptionDecl() &&
+        !this->emitPop(classifyPrim(Operand), E))
+      return false;
+    for (auto *C = VarScope; C != T->OuterScope; C = C->getParent())
+      if (!C->destroyLocals(E))
+        return false;
+
+    auto [It, Inserted] = T->Handlers.try_emplace(Handler);
+    if (Inserted)
+      It->second = this->getLabel();
+    return this->jump(It->second, E);
+  }
+
+  return this->discard(Operand) && this->emitUncaughtException(E);
+}
+
 template <class Emitter>
 bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
-  // Ignore all handlers.
-  return this->visitStmt(S->getTryBlock());
+  if (!Ctx.getLangOpts().CPlusPlus26)
+    return this->visitStmt(S->getTryBlock());
+
+  TryScope T{S, VarScope, CurrentTry, {}};
+  {
+    llvm::SaveAndRestore ActiveTry(CurrentTry, &T);
+    if (!this->visitStmt(S->getTryBlock()))
+      return false;
+  }
+
+  if (T.Handlers.empty())
+    return true;
+
+  uint32_t EndLabel = this->getLabel();
+  for (auto [Handler, Label] : T.Handlers) {
+    if (!this->jump(EndLabel, S))
+      return false;
+    this->emitLabel(Label);
+    LocalScope<Emitter> Scope(this);
+    if (const VarDecl *VD = Handler->getExceptionDecl()) {
+      QualType Ty = VD->getType();
+      PrimType PT = classifyPrim(Ty);
+      unsigned Offset = this->allocateLocalPrimitive(
+          VD, PT, Ty.isConstQualified(), Ty.isVolatileQualified());
+      if (!this->emitSetLocal(PT, Offset, VD))
+        return false;
+    }
+    if (!this->visitStmt(Handler->getHandlerBlock()) || !Scope.destroyLocals())
+      return false;
+  }
+  this->emitLabel(EndLabel);
+  return true;
 }
 
 /// template for (auto x : {1, 2}) {}

@@ -255,6 +255,7 @@ public:
   bool visitDefaultStmt(const DefaultStmt *S);
   bool visitAttributedStmt(const AttributedStmt *S);
   bool visitCXXTryStmt(const CXXTryStmt *S);
+  bool visitThrowStmt(const CXXThrowExpr *E);
   bool
   visitCXXExpansionStmtInstantiation(const CXXExpansionStmtInstantiation *S);
 
@@ -515,6 +516,8 @@ protected:
   CaseMap CaseLabels;
   /// Stack of label information for loops and switch statements.
   llvm::SmallVector<LabelInfo> LabelInfoStack;
+  struct TryScope;
+  TryScope *CurrentTry = nullptr;
   /// In a destructor body: where a return jumps to, so the subobjects are
   /// still destroyed. See compileDestructor().
   OptLabelTy DtorEpilogLabel = std::nullopt;

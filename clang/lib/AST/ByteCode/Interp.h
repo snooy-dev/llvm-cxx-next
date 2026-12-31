@@ -3702,6 +3702,12 @@ inline bool Unsupported(InterpState &S, CodePtr OpPC) {
   return false;
 }
 
+inline bool UncaughtException(InterpState &S, CodePtr OpPC) {
+  S.FFDiag(S.Current->getSource(OpPC), diag::note_constexpr_uncaught_exception)
+      << S.Current->getRange(OpPC);
+  return false;
+}
+
 inline bool InvalidTargetLabel(InterpState &S, CodePtr OpPC, bool IsContinue) {
   S.FFDiag(S.Current->getLocation(OpPC),
            diag::note_break_continue_label_outside_context)
