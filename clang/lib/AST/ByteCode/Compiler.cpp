@@ -6648,6 +6648,11 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E, bool CanPropagate) {
       return false;
     if (!this->emitSetLocal(PT_Ptr, *CalleeOffset, E))
       return false;
+  } else if (CanPropagate && MethodDecl && MethodDecl->isStatic()) {
+    // Evaluate the object expression before the arguments even though a
+    // static member call has no 'this' pointer.
+    if (!this->discard(E->getCallee()))
+      return false;
   }
 
   if (!this->visitCallArgs(Args, FuncDecl, ActivateLHS,
