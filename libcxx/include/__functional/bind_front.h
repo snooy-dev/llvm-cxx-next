@@ -14,10 +14,13 @@
 #include <__cstddef/size_t.h>
 #include <__functional/invoke.h>
 #include <__functional/perfect_forward.h>
+#include <__functional/reference_wrapper.h>
+#include <__memory/allocator_arg_t.h>
 #include <__type_traits/decay.h>
 #include <__type_traits/is_constructible.h>
 #include <__type_traits/is_member_pointer.h>
 #include <__type_traits/is_pointer.h>
+#include <__type_traits/is_same.h>
 #include <__utility/forward.h>
 #include <tuple>
 
@@ -99,9 +102,16 @@ template <auto _Fn, class... _Args>
 
   if constexpr (sizeof...(_Args) == 0)
     return __nttp_bind_without_bound_args_t<_Fn>{};
-  else
-    return __nttp_bind_front_t<_Fn, index_sequence_for<_Args...>, decay_t<_Args>...>{
-        .__bound_args_{std::forward<_Args>(__args)...}};
+  else {
+    using _Result = __nttp_bind_front_t<_Fn, index_sequence_for<_Args...>, decay_t<_Args>...>;
+    // Make the element-wise tuple constructor a better match than the allocator-extended constructors.
+    if constexpr ((sizeof...(_Args) == 2 || sizeof...(_Args) == 3) && is_same_v<decay_t<_Args...[0]>, allocator_arg_t>)
+      return []<class... _Rest>(const allocator_arg_t& __tag, _Rest&&... __rest) {
+        return _Result{.__bound_args_{std::cref(__tag), std::forward<_Rest>(__rest)...}};
+      }(std::forward<_Args>(__args)...);
+    else
+      return _Result{.__bound_args_{std::forward<_Args>(__args)...}};
+  }
 }
 
 #endif // _LIBCPP_STD_VER >= 26
