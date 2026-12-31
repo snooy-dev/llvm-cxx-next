@@ -938,6 +938,7 @@ def Flip : SuccessOpcode {
 // [] -> []
 def Invalid : Opcode {}
 def UncaughtException : Opcode {}
+def NoActiveException : Opcode {}
 def Unsupported : Opcode {}
 def Error : Opcode {
   let NeedsOpPC = 0;

@@ -579,6 +579,14 @@ namespace {
     APValue &createTemporary(const KeyT *Key, QualType T,
                              ScopeKind Scope, LValue &LV);
 
+    /// Handlers manage the exception object's lifetime separately from the
+    /// cleanup stack so that it survives unwinding and rethrows.
+    APValue::LValueBase createException(const Expr *Operand, APSInt Value) {
+      unsigned Version = ++CurTempVersion;
+      Temporaries[{Operand, Version}] = APValue(std::move(Value));
+      return {Operand, Index, Version};
+    }
+
     /// Allocate storage for a parameter of a function call made in this frame.
     APValue &createParam(CallRef Args, const ParmVarDecl *PVD, LValue &LV);
 
@@ -5877,12 +5885,13 @@ struct StmtResult {
   /// The location containing the result, if any (used to support RVO).
   const LValue *Slot;
 
-  /// An exception must survive destruction of the scopes it exits.
+  /// A rethrow changes the propagation site but keeps the exception object.
   struct ThrownInteger {
     const CXXThrowExpr *Throw;
-    APSInt Value;
+    APValue::LValueBase Object;
   };
-  std::optional<ThrownInteger> Exception = std::nullopt;
+  ThrownInteger Exception = {};
+  APValue::LValueBase HandledException = {};
 };
 
 struct TempVersionRAII {
@@ -6214,13 +6223,22 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
   switch (S->getStmtClass()) {
   case Stmt::CXXThrowExprClass: {
     const auto *Throw = cast<CXXThrowExpr>(S);
+    const Expr *Operand = Throw->getSubExpr();
+    if (Info.getLangOpts().CPlusPlus26 && !Operand) {
+      if (!Result.HandledException) {
+        Info.FFDiag(Throw, diag::note_constexpr_no_active_exception);
+        return ESR_Failed;
+      }
+      Result.Exception = {Throw, Result.HandledException};
+      return ESR_Thrown;
+    }
     if (canEvaluateIntegerThrow(Info.getLangOpts(), Throw)) {
       FullExpressionRAII Scope(Info);
       APSInt Value;
-      if (!EvaluateInteger(Throw->getSubExpr(), Value, Info) ||
-          !Scope.destroy())
+      if (!EvaluateInteger(Operand, Value, Info) || !Scope.destroy())
         return ESR_Failed;
-      Result.Exception = StmtResult::ThrownInteger{Throw, std::move(Value)};
+      Result.Exception = {
+          Throw, Info.CurrentCall->createException(Operand, std::move(Value))};
       return ESR_Thrown;
     }
     [[fallthrough]];
@@ -6637,10 +6655,12 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     if (ESR != ESR_Thrown)
       return ESR;
 
-    const CXXThrowExpr *Throw = Result.Exception->Throw;
-    const Expr *Operand = Throw->getSubExpr();
+    APValue::LValueBase Object = Result.Exception.Object;
+    // [expr.throw] The exception object is unqualified even when
+    // the handler binds a reference to const.
+    QualType Type = Object.getType().getUnqualifiedType();
     const CXXCatchStmt *Handler =
-        FindIntegerExceptionHandler(Info.Ctx, Try, Operand->getType());
+        FindIntegerExceptionHandler(Info.Ctx, Try, Type);
     if (!Handler)
       return ESR_Thrown;
 
@@ -6649,30 +6669,34 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     const FunctionDecl *FD = Info.CurrentCall->Callee;
     if (isa_and_nonnull<CXXConstructorDecl, CXXDestructorDecl>(FD) &&
         FD->getBody() == Try) {
-      Info.FFDiag(Throw);
+      Info.FFDiag(Result.Exception.Throw);
       return ESR_Failed;
     }
 
+    APValue &Value = *Info.CurrentCall->getTemporary(Object.get<const Expr *>(),
+                                                     Object.getVersion());
     BlockScopeRAII Scope(Info);
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
-      APValue Init(std::move(Result.Exception->Value));
-      LValue Object;
+      LValue LV;
+      APValue &Param = Info.CurrentCall->createTemporary(VD, VD->getType(),
+                                                         ScopeKind::Block, LV);
       if (VD->getType()->isReferenceType()) {
-        // [expr.throw] The exception object is unqualified even when
-        // the handler binds a reference to const.
-        APValue &Exception = Info.CurrentCall->createTemporary(
-            Operand, Operand->getType().getUnqualifiedType(), ScopeKind::Block,
-            Object);
-        Exception = std::move(Init);
-        Object.moveInto(Init);
+        LV.set(Object);
+        LV.moveInto(Param);
+      } else {
+        Param = Value;
       }
-      APValue &Param = Info.CurrentCall->createTemporary(
-          VD, VD->getType(), ScopeKind::Block, Object);
-      Param = std::move(Init);
     }
-    Result.Exception.reset();
+    llvm::SaveAndRestore Previous(Result.HandledException, Object);
+    Result.Exception = {};
     ESR = EvaluateStmt(Result, Info, Handler->getHandlerBlock());
-    if (ESR != ESR_Failed && !Scope.destroy())
+    if (ESR == ESR_Failed || !Scope.destroy())
+      return ESR_Failed;
+
+    // [except.throw] A nested handler can catch a rethrow while the outer
+    // handler for the same exception is still active.
+    if (Previous.get() != Object && Result.Exception.Object != Object &&
+        !HandleDestruction(Info, Handler->getEndLoc(), Object, Value, Type))
       return ESR_Failed;
     return ESR;
   }
@@ -6685,7 +6709,7 @@ static EvalStmtResult EvaluateFunctionBody(StmtResult &Result, EvalInfo &Info,
   if (ESR != ESR_Thrown)
     return ESR;
   // Propagation across calls is not supported yet.
-  Info.FFDiag(Result.Exception->Throw, diag::note_constexpr_uncaught_exception);
+  Info.FFDiag(Result.Exception.Throw, diag::note_constexpr_uncaught_exception);
   return ESR_Failed;
 }
 

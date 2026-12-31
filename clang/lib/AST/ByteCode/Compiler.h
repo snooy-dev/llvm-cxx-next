@@ -518,6 +518,11 @@ protected:
   llvm::SmallVector<LabelInfo> LabelInfoStack;
   struct TryScope;
   TryScope *CurrentTry = nullptr;
+  struct CatchScope;
+  CatchScope *CurrentCatch = nullptr;
+  struct ExceptionObject;
+  bool emitIntegerThrow(const CXXThrowExpr *E, ExceptionObject Object);
+
   /// In a destructor body: where a return jumps to, so the subobjects are
   /// still destroyed. See compileDestructor().
   OptLabelTy DtorEpilogLabel = std::nullopt;
