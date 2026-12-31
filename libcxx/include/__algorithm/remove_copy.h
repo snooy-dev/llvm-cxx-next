@@ -10,6 +10,7 @@
 #define _LIBCPP___ALGORITHM_REMOVE_COPY_H
 
 #include <__config>
+#include <__iterator/iterator_traits.h>
 
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
@@ -17,7 +18,11 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+#if _LIBCPP_STD_VER >= 26
+template <class _InputIterator, class _OutputIterator, class _Tp = __iterator_value_type<_InputIterator>>
+#else
 template <class _InputIterator, class _OutputIterator, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _OutputIterator
 remove_copy(_InputIterator __first, _InputIterator __last, _OutputIterator __result, const _Tp& __value) {
   for (; __first != __last; ++__first) {

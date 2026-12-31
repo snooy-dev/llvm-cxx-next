@@ -18,6 +18,7 @@
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclGroup.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/OperationKinds.h"
@@ -599,6 +600,7 @@ private:
   CFGBlock *VisitCXXConstructExpr(CXXConstructExpr *C, AddStmtChoice asc);
   CFGBlock *VisitCXXNewExpr(CXXNewExpr *DE, AddStmtChoice asc);
   CFGBlock *VisitCXXDeleteExpr(CXXDeleteExpr *DE, AddStmtChoice asc);
+  CFGBlock *VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S);
   CFGBlock *VisitCXXForRangeStmt(CXXForRangeStmt *S);
   CFGBlock *VisitCXXFunctionalCastExpr(CXXFunctionalCastExpr *E,
                                        AddStmtChoice asc);
@@ -607,6 +609,7 @@ private:
   CFGBlock *VisitCXXThrowExpr(CXXThrowExpr *T);
   CFGBlock *VisitCXXTryStmt(CXXTryStmt *S);
   CFGBlock *VisitCXXTypeidExpr(CXXTypeidExpr *S, AddStmtChoice asc);
+  CFGBlock *VisitCXXNoexceptExpr(CXXNoexceptExpr *E, AddStmtChoice asc);
   CFGBlock *VisitDeclStmt(DeclStmt *DS);
   CFGBlock *VisitDeclSubExpr(DeclStmt *DS);
   CFGBlock *VisitDefaultStmt(DefaultStmt *D);
@@ -2413,6 +2416,9 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
     case Stmt::CXXTypeidExprClass:
       return VisitCXXTypeidExpr(cast<CXXTypeidExpr>(S), asc);
 
+    case Stmt::CXXNoexceptExprClass:
+      return VisitCXXNoexceptExpr(cast<CXXNoexceptExpr>(S), asc);
+
     case Stmt::CXXForRangeStmtClass:
       return VisitCXXForRangeStmt(cast<CXXForRangeStmt>(S));
 
@@ -2485,6 +2491,15 @@ CFGBlock *CFGBuilder::Visit(Stmt * S, AddStmtChoice asc,
 
     case Stmt::OpaqueValueExprClass:
       return Block;
+
+    case Stmt::PackIndexingExprClass: {
+      auto *PIE = cast<PackIndexingExpr>(S);
+      if (PIE->isInstantiationDependent())
+        return VisitStmt(S, asc);
+      // Only the selected expression is evaluated. The syntactic children
+      // are the unexpanded pack and the constant index.
+      return Visit(PIE->getSelectedExpr(), asc, ExternallyDestructed);
+    }
 
     case Stmt::PseudoObjectExprClass:
       return VisitPseudoObjectExpr(cast<PseudoObjectExpr>(S));
@@ -3102,6 +3117,12 @@ CFGBlock *CFGBuilder::VisitDeclStmt(DeclStmt *DS) {
 CFGBlock *CFGBuilder::VisitDeclSubExpr(DeclStmt *DS) {
   assert(DS->isSingleDecl() && "Can handle single declarations only.");
 
+  if (auto *D = dyn_cast<CXXExpansionStmtDecl>(DS->getSingleDecl())) {
+    if (auto *S = D->getInstantiations())
+      return VisitCXXExpansionStmt(S);
+    return Block;
+  }
+
   if (const auto *TND = dyn_cast<TypedefNameDecl>(DS->getSingleDecl())) {
     // If we encounter a VLA, process its size expressions.
     const Type *T = TND->getUnderlyingType().getTypePtr();
@@ -3166,14 +3187,17 @@ CFGBlock *CFGBuilder::VisitDeclSubExpr(DeclStmt *DS) {
   // If we bind to a tuple-like type, we iterate over the HoldingVars, and
   // create a DeclStmt for each of them.
   if (const auto *DD = dyn_cast<DecompositionDecl>(VD)) {
-    for (auto *BD : llvm::reverse(DD->bindings())) {
-      if (auto *VD = BD->getHoldingVar()) {
-        DeclGroupRef DG(VD);
-        DeclStmt *DSNew =
-            new (Context) DeclStmt(DG, VD->getLocation(), GetEndLoc(VD));
-        cfg->addSyntheticDeclStmt(DSNew, DS);
-        Block = VisitDeclSubExpr(DSNew);
-      }
+    SmallVector<VarDecl *> HoldingVars;
+    for (auto *BD : DD->flat_bindings())
+      if (auto *HoldingVar = BD->getHoldingVar())
+        HoldingVars.push_back(HoldingVar);
+
+    for (auto *VD : llvm::reverse(HoldingVars)) {
+      DeclGroupRef DG(VD);
+      DeclStmt *DSNew =
+          new (Context) DeclStmt(DG, VD->getLocation(), GetEndLoc(VD));
+      cfg->addSyntheticDeclStmt(DSNew, DS);
+      Block = VisitDeclSubExpr(DSNew);
     }
   }
 
@@ -3852,6 +3876,13 @@ CFGBuilder::VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr *MTE,
       ConstructionContextLayer::create(cfg->getBumpVectorContext(), MTE),
       MTE->getSubExpr());
 
+  if (auto *E = dyn_cast<ExprWithCleanups>(MTE->getSubExpr())) {
+    VisitNoRecurse(MTE, asc);
+    bool ExternallyDestructed = MTE->getStorageDuration() != SD_FullExpression;
+    return VisitExprWithCleanups(E, AddStmtChoice::NotAlwaysAdd,
+                                 ExternallyDestructed);
+  }
+
   return VisitStmt(MTE, asc);
 }
 
@@ -4335,6 +4366,16 @@ CFGBlock *CFGBuilder::VisitCXXTypeidExpr(CXXTypeidExpr *S, AddStmtChoice asc) {
     return VisitChildren(S);
 
   // Return block without CFG for unevaluated operands.
+  return Block;
+}
+
+CFGBlock *CFGBuilder::VisitCXXNoexceptExpr(CXXNoexceptExpr *E,
+                                           AddStmtChoice asc) {
+  if (asc.alwaysAdd(*this, E)) {
+    autoCreateBlock();
+    appendStmt(Block, E);
+  }
+  // [expr.unary.noexcept]: the operand is unevaluated.
   return Block;
 }
 
@@ -4835,6 +4876,42 @@ CFGBlock *CFGBuilder::VisitCXXCatchStmt(CXXCatchStmt *CS) {
   return CatchBlock;
 }
 
+CFGBlock *CFGBuilder::VisitCXXExpansionStmt(CXXExpansionStmtInstantiation *S) {
+  // [stmt.expand] The preamble encloses all instantiations and runs even
+  // when the expansion is empty.
+  SaveAndRestore save_scope_pos(ScopePos);
+  for (Stmt *Init : S->getPreambleStmts())
+    addLocalScopeForStmt(Init);
+  addAutomaticObjHandling(ScopePos, save_scope_pos.get(), S);
+
+  CFGBlock *LastBlock = Block;
+  {
+    SaveAndRestore save_break(BreakJumpTarget);
+    SaveAndRestore save_continue(ContinueJumpTarget);
+    BreakJumpTarget = JumpTarget(Block ? Block : Succ, ScopePos);
+
+    // Build backwards. A continue transfers control to the next
+    // instantiation, or to the expansion exit for the last one.
+    for (Stmt *Inst : llvm::reverse(S->getInstantiations())) {
+      if (LastBlock)
+        Succ = LastBlock;
+      ContinueJumpTarget = JumpTarget(Succ, ScopePos);
+      Block = nullptr;
+      LastBlock = addStmt(Inst);
+      if (badCFG)
+        return nullptr;
+    }
+  }
+
+  for (Stmt *Init : llvm::reverse(S->getPreambleStmts())) {
+    if (CFGBlock *B = addStmt(Init))
+      LastBlock = B;
+    if (badCFG)
+      return nullptr;
+  }
+  return LastBlock;
+}
+
 CFGBlock *CFGBuilder::VisitCXXForRangeStmt(CXXForRangeStmt *S) {
   // C++0x for-range statements are specified as [stmt.ranged]:
   //
@@ -5167,11 +5244,25 @@ tryAgain:
       E = cast<ParenExpr>(E)->getSubExpr();
       goto tryAgain;
 
+    case Stmt::GenericSelectionExprClass: {
+      // Only the selected association is evaluated.
+      auto *GSE = cast<GenericSelectionExpr>(E);
+      if (GSE->isResultDependent())
+        return Block;
+      E = GSE->getResultExpr();
+      goto tryAgain;
+    }
+
     case Stmt::MaterializeTemporaryExprClass: {
       const MaterializeTemporaryExpr* MTE = cast<MaterializeTemporaryExpr>(E);
       ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);
       if (BuildOpts.AddLifetime && !ExternallyDestructed)
         Context.track(MTE);
+      // A destructuring expansion can materialize an initializer that already
+      // has its own cleanup wrapper. VisitMaterializeTemporaryExpr processes
+      // those cleanups once, with the materialized object's storage duration.
+      if (isa<ExprWithCleanups>(MTE->getSubExpr()))
+        return Block;
       SmallVector<const Expr *, 2> CommaLHSs;
       SmallVector<SubobjectAdjustment, 2> Adjustments;
       // Find the expression whose lifetime needs to be extended.
@@ -5191,6 +5282,23 @@ tryAgain:
       // Don't recurse into blocks; their subexpressions don't get evaluated
       // here.
       return Block;
+
+    case Stmt::CXXNoexceptExprClass:
+      // The operand is unevaluated, so its temporaries are never created.
+      return Block;
+
+    case Stmt::UnaryExprOrTypeTraitExprClass:
+      // The operand is unevaluated, and the size expressions of a VLA type are
+      // full-expressions of their own.
+      return Block;
+
+    case Stmt::CXXTypeidExprClass: {
+      // Only a polymorphic glvalue operand is evaluated.
+      auto *TE = cast<CXXTypeidExpr>(E);
+      if (!TE->isTypeDependent() && TE->isPotentiallyEvaluated())
+        return VisitChildrenForTemporaries(E, false, Context);
+      return Block;
+    }
 
     case Stmt::LambdaExprClass: {
       // For lambda expressions, only recurse into the capture initializers,

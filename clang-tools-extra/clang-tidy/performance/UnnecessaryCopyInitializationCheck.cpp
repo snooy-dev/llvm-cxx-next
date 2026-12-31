@@ -281,6 +281,11 @@ void UnnecessaryCopyInitializationCheck::check(
   const bool IssueFix =
       VarDeclStmt.isSingleDecl() && !NewVar.getLocation().isMacroID();
   const bool IsVarUnused = isVariableUnused(NewVar, BlockStmt, *Result.Context);
+  // A name-independent variable may be copied solely for its side effects.
+  if (IsVarUnused && getLangOpts().CPlusPlus26 &&
+      NewVar.isPlaceholderVar(getLangOpts()))
+    return;
+
   // A variable marked `[[maybe_unused]]` should not be removed. Suggest a const
   // reference instead.
   const bool ShouldRemoveVar = IsVarUnused && !NewVar.hasAttr<UnusedAttr>();

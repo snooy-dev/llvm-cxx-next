@@ -7561,6 +7561,7 @@ ExprResult Sema::ActOnPseudoDestructorExpr(Scope *S, Expr *Base,
     TLB.pushFullCopy(TSI->getTypeLoc());
     PackIndexingTypeLoc PITL = TLB.push<PackIndexingTypeLoc>(T);
     PITL.setEllipsisLoc(DS.getEllipsisLoc());
+    PITL.setRBracketLoc(DS.getEndLoc());
     break;
   }
   default:
@@ -7883,9 +7884,11 @@ ExprResult Sema::ActOnFinishFullExpr(Expr *FE, SourceLocation CC,
         return ExprError();
     }
 
-    FullExpr = CheckPlaceholderExpr(FullExpr.get());
-    if (FullExpr.isInvalid())
-      return ExprError();
+    if (FullExpr.get()->hasPlaceholderType()) {
+      FullExpr = CheckPlaceholderExpr(FullExpr.get());
+      if (FullExpr.isInvalid())
+        return ExprError();
+    }
 
     FullExpr = IgnoredValueConversions(FullExpr.get());
     if (FullExpr.isInvalid())

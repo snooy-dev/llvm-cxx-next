@@ -2468,6 +2468,10 @@ public:
   void ActOnPragmaFPExceptions(SourceLocation Loc,
                                LangOptions::FPExceptionModeKind);
 
+  /// Called on well formed '\#pragma clang fp' that has option 'accuracy'.
+  /// \p Accuracy is encoded as in FPOptions::encodeFPAccuracy.
+  void ActOnPragmaFPAccuracy(SourceLocation Loc, unsigned Accuracy);
+
   /// Called to set constant rounding mode for floating point operations.
   void ActOnPragmaFEnvRound(SourceLocation Loc, llvm::RoundingMode);
 
@@ -12838,6 +12842,10 @@ public:
     void setErrorOccurred() { HasErrorOcurred = true; }
 
     bool withAccessChecking() const { return WithAccessChecking; }
+
+    /// A tentative lookup may need to avoid instantiating a function body,
+    /// where errors would no longer be in the immediate context.
+    bool AllowReturnTypeDeduction = true;
   };
 
   /// RAII class used to indicate that we are performing provisional
@@ -15295,12 +15303,8 @@ public:
                          const concepts::NestedRequirement *>;
 
   /// Check whether the given expression is a valid constraint expression.
-  /// A diagnostic is emitted if it is not, false is returned, and
-  /// PossibleNonPrimary will be set to true if the failure might be due to a
-  /// non-primary expression being used as an atomic constraint.
-  bool CheckConstraintExpression(const Expr *CE, Token NextToken = Token(),
-                                 bool *PossibleNonPrimary = nullptr,
-                                 bool IsTrailingRequiresClause = false);
+  /// A diagnostic is emitted if it is not.
+  bool CheckConstraintExpression(const Expr *CE);
 
   /// \brief Check whether the given list of constraint expressions are
   /// satisfied (as if in a 'conjunction') given template arguments.
@@ -16135,9 +16139,25 @@ public:
       CXXExpansionStmtDecl *ESD, Stmt *Init, Stmt *ExpansionVarStmt,
       Expr *ExpansionInitializer, SourceLocation LParenLoc,
       SourceLocation ColonLoc, SourceLocation RParenLoc,
-      ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps);
+      ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps,
+      std::optional<uint64_t> &ExpansionSize);
 
-  StmtResult FinishCXXExpansionStmt(Stmt *Expansion, Stmt *Body);
+  StmtResult FinishCXXExpansionStmt(
+      Stmt *Expansion, Stmt *Body,
+      std::optional<uint64_t> NumInstantiations = std::nullopt);
+
+  /// An iterating variable can still need return type deduction on its first
+  /// use as a typed operand. Discarded references need no such deduction.
+  bool isUnresolvedExpansionVariable(Expr *E) const {
+    if (!getLangOpts().CPlusPlus26 || !E->isTypeDependent())
+      return false;
+    auto *Ref = dyn_cast<DeclRefExpr>(E->IgnoreParens());
+    auto *Var = Ref ? dyn_cast<VarDecl>(Ref->getDecl()) : nullptr;
+    return Var && Var->isCXXForRangeDecl() &&
+           Var->getDeclContext()->isExpansionStmt();
+  }
+  bool ResolveExpansionVariableType(VarDecl *Var);
+  ExprResult ResolveExpansionVariable(Expr *E);
 
   StmtResult BuildCXXEnumeratingExpansionStmtPattern(Decl *ESD, Stmt *Init,
                                                      Stmt *ExpansionVar,

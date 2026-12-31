@@ -242,7 +242,7 @@
 "[LWG4441](https://wg21.link/LWG4441)","`ranges::rotate` do not handle sized-but-not-sized-sentinel ranges correctly","2025-11 (Kona)","","","[#171404](https://github.com/llvm/llvm-project/issues/171404)",""
 "[LWG4442](https://wg21.link/LWG4442)","Clarify `expr` and `fn` for `meta::reflect_object` and `meta::reflect_function`","2025-11 (Kona)","","","[#171405](https://github.com/llvm/llvm-project/issues/171405)",""
 "[LWG4443](https://wg21.link/LWG4443)","Clean up identifier comparisons in `meta::define_aggregate`","2025-11 (Kona)","","","[#171406](https://github.com/llvm/llvm-project/issues/171406)",""
-"[LWG4444](https://wg21.link/LWG4444)","Fix default template arguments for `ranges::replace` and `ranges::replace_if`","2025-11 (Kona)","","","[#171407](https://github.com/llvm/llvm-project/issues/171407)",""
+"[LWG4444](https://wg21.link/LWG4444)","Fix default template arguments for `ranges::replace` and `ranges::replace_if`","2025-11 (Kona)","{{Partial}}","","[#171407](https://github.com/llvm/llvm-project/issues/171407)","Implemented for the overloads without an execution policy."
 "[LWG4445](https://wg21.link/LWG4445)","`sch_` must not be in moved-from state","2025-11 (Kona)","","","[#171408](https://github.com/llvm/llvm-project/issues/171408)",""
 "[LWG4446](https://wg21.link/LWG4446)","Bad phrasing for `SCHED(s)`","2025-11 (Kona)","","","[#171409](https://github.com/llvm/llvm-project/issues/171409)",""
 "[LWG4447](https://wg21.link/LWG4447)","Remove unnecessary `sizeof...(Env) > 1` condition","2025-11 (Kona)","","","[#171410](https://github.com/llvm/llvm-project/issues/171410)",""

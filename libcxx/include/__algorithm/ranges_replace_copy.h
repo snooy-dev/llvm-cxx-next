@@ -16,6 +16,7 @@
 #include <__functional/invoke.h>
 #include <__functional/ranges_operations.h>
 #include <__iterator/concepts.h>
+#include <__iterator/iterator_traits.h>
 #include <__iterator/projected.h>
 #include <__ranges/access.h>
 #include <__ranges/concepts.h>
@@ -39,6 +40,17 @@ template <class _InIter, class _OutIter>
 using replace_copy_result = in_out_result<_InIter, _OutIter>;
 
 struct __replace_copy {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _InIter,
+            sentinel_for<_InIter> _Sent,
+            class _OutIter,
+            class _Proj    = identity,
+            class _OldType = projected_value_t<_InIter, _Proj>,
+            class _NewType = iter_value_t<_OutIter>>
+    requires indirectly_copyable<_InIter, _OutIter> &&
+             indirect_binary_predicate<ranges::equal_to, projected<_InIter, _Proj>, const _OldType*> &&
+             output_iterator<_OutIter, const _NewType&>
+#  else
   template <input_iterator _InIter,
             sentinel_for<_InIter> _Sent,
             class _OldType,
@@ -47,6 +59,7 @@ struct __replace_copy {
             class _Proj = identity>
     requires indirectly_copyable<_InIter, _OutIter> &&
              indirect_binary_predicate<ranges::equal_to, projected<_InIter, _Proj>, const _OldType*>
+#  endif
   constexpr replace_copy_result<_InIter, _OutIter>
   operator()(_InIter __first,
              _Sent __last,
@@ -59,6 +72,16 @@ struct __replace_copy {
         std::move(__first), std::move(__last), std::move(__result), __pred, __new_value, __proj);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Range,
+            class _OutIter,
+            class _Proj    = identity,
+            class _OldType = projected_value_t<iterator_t<_Range>, _Proj>,
+            class _NewType = iter_value_t<_OutIter>>
+    requires indirectly_copyable<iterator_t<_Range>, _OutIter> &&
+             indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_Range>, _Proj>, const _OldType*> &&
+             output_iterator<_OutIter, const _NewType&>
+#  else
   template <input_range _Range,
             class _OldType,
             class _NewType,
@@ -66,6 +89,7 @@ struct __replace_copy {
             class _Proj = identity>
     requires indirectly_copyable<iterator_t<_Range>, _OutIter> &&
              indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_Range>, _Proj>, const _OldType*>
+#  endif
   constexpr replace_copy_result<borrowed_iterator_t<_Range>, _OutIter> operator()(
       _Range&& __range, _OutIter __result, const _OldType& __old_value, const _NewType& __new_value, _Proj __proj = {})
       const {

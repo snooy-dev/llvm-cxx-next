@@ -222,8 +222,10 @@ def note_constexpr_assert_failed : Note<
   "assertion failed during evaluation of constant expression">;
 def err_expansion_size_expr_not_ice : Error<
   "expansion statement size is not a constant expression">;
-def err_iterating_expansion_stmt_unsupported : Error<
-  "iterating expansion statements are not yet supported">;
+def err_expansion_stmt_too_large : Error<
+  "expansion statement size %0 exceeds the maximum supported size of %1">;
+def note_expansion_stmt_difference_type : Note<
+  "while attempting to construct 'begin - begin' with iterator type %0">;
 
 // Semantic analysis of constant literals.
 def ext_predef_outside_function : Warning<
@@ -6542,6 +6544,12 @@ def note_enforce_read_only_placement : Note<"type was declared read-only here">;
 
 def note_deleted_dtor_no_operator_delete : Note<
   "virtual destructor requires an unambiguous, accessible 'operator delete'">;
+def note_deleted_union_dtor_ctor : Note<
+  "destructor of %0 is implicitly deleted because the union has "
+  "%select{no viable|an ambiguous|a deleted|a non-trivial}1 default constructor">;
+def note_deleted_union_dtor_initializer : Note<
+  "destructor of %0 is implicitly deleted because variant field %1 has "
+  "a default member initializer and a non-trivial destructor">;
 def note_deleted_special_member_class_subobject : Note<
   "%select{default constructor of|copy constructor of|move constructor of|"
   "copy assignment operator of|move assignment operator of|destructor of|"

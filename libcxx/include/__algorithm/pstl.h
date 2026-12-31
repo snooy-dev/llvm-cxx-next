@@ -151,7 +151,11 @@ count_if(_ExecutionPolicy&& __policy, _ForwardIterator __first, _ForwardIterator
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 [[nodiscard]] __iterator_difference_type<_ForwardIterator>
@@ -493,7 +497,11 @@ equal(_ExecutionPolicy&& __policy,
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 void fill(_ExecutionPolicy&& __policy, _ForwardIterator __first, _ForwardIterator __last, const _Tp& __value) {
@@ -506,7 +514,11 @@ void fill(_ExecutionPolicy&& __policy, _ForwardIterator __first, _ForwardIterato
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _Size,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 _ForwardIterator fill_n(_ExecutionPolicy&& __policy, _ForwardIterator __first, _Size __n, const _Tp& __value) {
@@ -592,7 +604,11 @@ find_if_not(_ExecutionPolicy&& __policy, _ForwardIterator __first, _ForwardItera
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 [[nodiscard]] _ForwardIterator
@@ -911,7 +927,11 @@ void nth_element(_ExecutionPolicy&& __policy,
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _ForwardOutIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 [[nodiscard]] _ForwardOutIterator
@@ -956,7 +976,11 @@ template <class _ExecutionPolicy,
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 [[nodiscard]] _ForwardIterator
@@ -983,7 +1007,11 @@ remove_if(_ExecutionPolicy&& __policy, _ForwardIterator __first, _ForwardIterato
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _Pred,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 void replace_if(_ExecutionPolicy&& __policy,
@@ -999,7 +1027,11 @@ void replace_if(_ExecutionPolicy&& __policy,
 
 template <class _ExecutionPolicy,
           class _ForwardIterator,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 void replace(_ExecutionPolicy&& __policy,
@@ -1017,7 +1049,11 @@ template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _ForwardOutIterator,
           class _Pred,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardOutIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 void replace_copy_if(
@@ -1156,7 +1192,11 @@ search(_ExecutionPolicy&& __policy,
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _Size,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>
 [[nodiscard]] _ForwardIterator search_n(
@@ -1175,7 +1215,11 @@ template <class _ExecutionPolicy,
 template <class _ExecutionPolicy,
           class _ForwardIterator,
           class _Size,
+#  if _LIBCPP_STD_VER >= 26
+          class _Tp = __iterator_value_type<_ForwardIterator>,
+#  else
           class _Tp,
+#  endif
           class _BinaryPredicate,
           class _RawPolicy                                    = __remove_cvref_t<_ExecutionPolicy>,
           enable_if_t<is_execution_policy_v<_RawPolicy>, int> = 0>

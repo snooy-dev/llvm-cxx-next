@@ -39,11 +39,19 @@ template <class _InIter, class _OutIter>
 using remove_copy_result = in_out_result<_InIter, _OutIter>;
 
 struct __remove_copy {
+#  if _LIBCPP_STD_VER >= 26
+  template <input_iterator _InIter,
+            sentinel_for<_InIter> _Sent,
+            weakly_incrementable _OutIter,
+            class _Proj = identity,
+            class _Type = projected_value_t<_InIter, _Proj>>
+#  else
   template <input_iterator _InIter,
             sentinel_for<_InIter> _Sent,
             weakly_incrementable _OutIter,
             class _Type,
             class _Proj = identity>
+#  endif
     requires indirectly_copyable<_InIter, _OutIter> &&
              indirect_binary_predicate<ranges::equal_to, projected<_InIter, _Proj>, const _Type*>
   constexpr remove_copy_result<_InIter, _OutIter>
@@ -52,7 +60,14 @@ struct __remove_copy {
     return ranges::__remove_copy_if_impl(std::move(__first), std::move(__last), std::move(__result), __pred, __proj);
   }
 
+#  if _LIBCPP_STD_VER >= 26
+  template <input_range _Range,
+            weakly_incrementable _OutIter,
+            class _Proj = identity,
+            class _Type = projected_value_t<iterator_t<_Range>, _Proj>>
+#  else
   template <input_range _Range, weakly_incrementable _OutIter, class _Type, class _Proj = identity>
+#  endif
     requires indirectly_copyable<iterator_t<_Range>, _OutIter> &&
              indirect_binary_predicate<ranges::equal_to, projected<iterator_t<_Range>, _Proj>, const _Type*>
   constexpr remove_copy_result<borrowed_iterator_t<_Range>, _OutIter>

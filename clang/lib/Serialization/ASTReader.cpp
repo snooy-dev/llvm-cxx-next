@@ -7912,6 +7912,7 @@ void TypeLocReader::VisitDecltypeTypeLoc(DecltypeTypeLoc TL) {
 
 void TypeLocReader::VisitPackIndexingTypeLoc(PackIndexingTypeLoc TL) {
   TL.setEllipsisLoc(readSourceLocation());
+  TL.setRBracketLoc(readSourceLocation());
 }
 
 void TypeLocReader::VisitUnaryTransformTypeLoc(UnaryTransformTypeLoc TL) {

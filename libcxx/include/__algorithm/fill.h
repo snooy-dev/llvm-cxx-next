@@ -52,7 +52,11 @@ __fill(_RandomAccessIterator __first, _RandomAccessIterator __last, const _Tp& _
   return std::__fill_n(__first, __last - __first, __value);
 }
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator, class _Tp = __iterator_value_type<_ForwardIterator>>
+#else
 template <class _ForwardIterator, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX20 void fill(_ForwardIterator __first, _ForwardIterator __last, const _Tp& __value) {
   std::__fill(__first, __last, __value);
 }

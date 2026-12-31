@@ -10,6 +10,7 @@
 #define _LIBCPP___ALGORITHM_REPLACE_H
 
 #include <__config>
+#include <__iterator/iterator_traits.h>
 
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
@@ -17,7 +18,11 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+#if _LIBCPP_STD_VER >= 26
+template <class _ForwardIterator, class _Tp = __iterator_value_type<_ForwardIterator>>
+#else
 template <class _ForwardIterator, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX20 void
 replace(_ForwardIterator __first, _ForwardIterator __last, const _Tp& __old_value, const _Tp& __new_value) {
   for (; __first != __last; ++__first)

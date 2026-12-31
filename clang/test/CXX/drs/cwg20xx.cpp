@@ -424,6 +424,9 @@ struct S {
 };
 union U {
   S s{}; // cxx98-error {{function definition does not declare parameters}}
+#if __cplusplus > 202302L
+  ~U() {} // The initializer makes the default constructor non-trivial.
+#endif
 } u;
 } // namespace cwg2084
 

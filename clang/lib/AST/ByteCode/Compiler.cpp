@@ -7610,7 +7610,7 @@ bool Compiler<Emitter>::visitCXXExpansionStmtInstantiation(
   LocalScope<Emitter> WholeLoopScope(this, ScopeKind::Block);
 
   for (const Stmt *PreambleStmt : S->getPreambleStmts()) {
-    if (!this->visitDeclStmt(cast<DeclStmt>(PreambleStmt), true))
+    if (!this->visitStmt(PreambleStmt))
       return false;
   }
 

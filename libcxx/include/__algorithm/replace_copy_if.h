@@ -10,6 +10,7 @@
 #define _LIBCPP___ALGORITHM_REPLACE_COPY_IF_H
 
 #include <__config>
+#include <__iterator/iterator_traits.h>
 
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
@@ -17,7 +18,14 @@
 
 _LIBCPP_BEGIN_NAMESPACE_STD
 
+#if _LIBCPP_STD_VER >= 26
+template <class _InputIterator,
+          class _OutputIterator,
+          class _Predicate,
+          class _Tp = __iterator_value_type<_OutputIterator>>
+#else
 template <class _InputIterator, class _OutputIterator, class _Predicate, class _Tp>
+#endif
 inline _LIBCPP_CONSTEXPR_SINCE_CXX20 _OutputIterator replace_copy_if(
     _InputIterator __first,
     _InputIterator __last,

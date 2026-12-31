@@ -4500,19 +4500,28 @@ QualType TypeOfType::desugar() const {
              : QT;
 }
 
+static TypeDependence getDecltypeDependence(Expr *E, QualType Canonical) {
+  TypeDependence D = toTypeDependence(E->getDependence());
+  if (!E->isInstantiationDependent())
+    return D;
+
+  // C++11 [temp.type]p2 normally gives such an expression a unique dependent
+  // decltype. If ASTContext found a known element type, the expression still
+  // needs substitution, but its value dependence does not affect the type.
+  if (!Canonical.isNull() && !Canonical->isDependentType())
+    return D & ~TypeDependence::Dependent;
+  return D | TypeDependence::Dependent;
+}
+
 DecltypeType::DecltypeType(Expr *E, QualType underlyingType, QualType can)
-    // C++11 [temp.type]p2: "If an expression e involves a template parameter,
-    // decltype(e) denotes a unique dependent type." Hence a decltype type is
-    // type-dependent even if its expression is only instantiation-dependent.
     : Type(Decltype, can,
-           toTypeDependence(E->getDependence()) |
-               (E->isInstantiationDependent() ? TypeDependence::Dependent
-                                              : TypeDependence::None) |
-               (E->getType()->getDependence() &
-                TypeDependence::VariablyModified)),
+           getDecltypeDependence(E, can) | (E->getType()->getDependence() &
+                                            TypeDependence::VariablyModified)),
       E(E), UnderlyingType(underlyingType) {}
 
-bool DecltypeType::isSugared() const { return !E->isInstantiationDependent(); }
+bool DecltypeType::isSugared() const {
+  return !E->isInstantiationDependent() || !isDependentType();
+}
 
 QualType DecltypeType::desugar() const {
   if (isSugared())

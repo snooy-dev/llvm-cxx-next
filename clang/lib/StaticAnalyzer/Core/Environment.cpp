@@ -52,6 +52,11 @@ static const Expr *ignoreTransparentExprs(const Expr *E) {
   case Stmt::CXXBindTemporaryExprClass:
     E = cast<CXXBindTemporaryExpr>(E)->getSubExpr();
     break;
+  case Stmt::PackIndexingExprClass:
+    if (E->isInstantiationDependent())
+      return E;
+    E = cast<PackIndexingExpr>(E)->getSelectedExpr();
+    break;
   case Stmt::SubstNonTypeTemplateParmExprClass:
     E = cast<SubstNonTypeTemplateParmExpr>(E)->getReplacement();
     break;
@@ -124,6 +129,7 @@ SVal Environment::getSVal(const EnvironmentEntry &Entry,
   case Stmt::ObjCStringLiteralClass:
   case Stmt::StringLiteralClass:
   case Stmt::TypeTraitExprClass:
+  case Stmt::CXXNoexceptExprClass:
   case Stmt::SizeOfPackExprClass:
   case Stmt::PredefinedExprClass:
     // Known constants; defer to SValBuilder.

@@ -612,20 +612,52 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
 }
 
 bool CXXRecordDecl::isTriviallyCopyable() const {
-  // C++0x [class]p5:
-  //   A trivially copyable class is a class that:
-  //   -- has no non-trivial copy constructors,
-  if (hasNonTrivialCopyConstructor()) return false;
-  //   -- has no non-trivial move constructors,
-  if (hasNonTrivialMoveConstructor()) return false;
-  //   -- has no non-trivial copy assignment operators,
-  if (hasNonTrivialCopyAssignment()) return false;
-  //   -- has no non-trivial move assignment operators, and
-  if (hasNonTrivialMoveAssignment()) return false;
-  //   -- has a trivial destructor.
-  if (!hasTrivialDestructor()) return false;
+  if (!hasTrivialDestructor())
+    return false;
 
-  return true;
+  // Preserve the pre-C++26 behavior based on C++0x [class]p5.
+  if (!getLangOpts().CPlusPlus26)
+    return !hasNonTrivialCopyConstructor() && !hasNonTrivialMoveConstructor() &&
+           !hasNonTrivialCopyAssignment() && !hasNonTrivialMoveAssignment();
+
+  // C++26 [class.prop]p1.3 requires a non-deleted destructor. Both a union
+  // and its enclosing class can have trivial but deleted destructors under
+  // [class.dtor]p7.
+  if (!hasSimpleDestructor() && hasDeletedDestructor())
+    return false;
+
+  // C++26 [class.prop]p1.1-2: at least one copy or move operation must be
+  // eligible, and every eligible operation must be trivial. Use the cached
+  // flags for implicit operations that have not yet been declared.
+  unsigned Eligible = 0;
+  if (needsImplicitCopyConstructor() && hasSimpleCopyConstructor())
+    Eligible |= SMF_CopyConstructor;
+  if (needsImplicitMoveConstructor() && hasSimpleMoveConstructor())
+    Eligible |= SMF_MoveConstructor;
+  if (needsImplicitCopyAssignment() && hasSimpleCopyAssignment())
+    Eligible |= SMF_CopyAssignment;
+  if (needsImplicitMoveAssignment() && hasSimpleMoveAssignment())
+    Eligible |= SMF_MoveAssignment;
+  if (Eligible & ~data().HasTrivialSpecialMembers)
+    return false;
+
+  constexpr unsigned CopyOrMove = SMF_CopyConstructor | SMF_MoveConstructor |
+                                  SMF_CopyAssignment | SMF_MoveAssignment;
+  if (Eligible && !(data().DeclaredNonTrivialSpecialMembers & CopyOrMove))
+    return true;
+
+  // The aggregate flags can include deleted functions. For declared
+  // operations, use the result of overload resolution and constraint checks.
+  bool HasEligible = Eligible != 0;
+  for (const CXXMethodDecl *MD : getDefinition()->methods()) {
+    if (MD->isDeleted() || MD->isIneligibleOrNotSelected() ||
+        !MD->isCopyOrMoveConstructorOrAssignment())
+      continue;
+    if (!MD->isTrivial())
+      return false;
+    HasEligible = true;
+  }
+  return HasEligible;
 }
 
 bool CXXRecordDecl::isTriviallyCopyConstructible() const {
@@ -1242,7 +1274,8 @@ void CXXRecordDecl::addedMember(Decl *D) {
             data().DefaultedCopyAssignmentIsDeleted = true;
           if (FieldRec->hasNonTrivialMoveAssignment())
             data().DefaultedMoveAssignmentIsDeleted = true;
-          if (FieldRec->hasNonTrivialDestructor()) {
+          if (!getLangOpts().CPlusPlus26 &&
+              FieldRec->hasNonTrivialDestructor()) {
             data().DefaultedDestructorIsDeleted = true;
             // C++20 [dcl.constexpr]p5:
             //   The definition of a constexpr destructor whose function-body is
@@ -1271,7 +1304,11 @@ void CXXRecordDecl::addedMember(Decl *D) {
         //    -- for all the non-static data members of its class that are of
         //       class type (or array thereof), each such class has a trivial
         //       default constructor.
-        if (!FieldRec->hasTrivialDefaultConstructor())
+        // C++26 [class.default.ctor]p3.4, [class.dtor]p8.3: variant members
+        // do not affect the triviality of either special member. A default
+        // member initializer still makes the default constructor non-trivial.
+        bool IgnoreVariant = isUnion() && getLangOpts().CPlusPlus26;
+        if (!IgnoreVariant && !FieldRec->hasTrivialDefaultConstructor())
           data().HasTrivialSpecialMembers &= ~SMF_DefaultConstructor;
 
         // C++0x [class.copy]p13:
@@ -1309,14 +1346,16 @@ void CXXRecordDecl::addedMember(Decl *D) {
         if (!FieldRec->hasTrivialMoveAssignment())
           data().HasTrivialSpecialMembers &= ~SMF_MoveAssignment;
 
-        if (!FieldRec->hasTrivialDestructor())
-          data().HasTrivialSpecialMembers &= ~SMF_Destructor;
-        if (!FieldRec->hasTrivialDestructorForCall())
-          data().HasTrivialSpecialMembersForCall &= ~SMF_Destructor;
-        if (!FieldRec->hasIrrelevantDestructor())
-          data().HasIrrelevantDestructor = false;
-        if (FieldRec->isAnyDestructorNoReturn())
-          data().IsAnyDestructorNoReturn = true;
+        if (!IgnoreVariant) {
+          if (!FieldRec->hasTrivialDestructor())
+            data().HasTrivialSpecialMembers &= ~SMF_Destructor;
+          if (!FieldRec->hasTrivialDestructorForCall())
+            data().HasTrivialSpecialMembersForCall &= ~SMF_Destructor;
+          if (!FieldRec->hasIrrelevantDestructor())
+            data().HasIrrelevantDestructor = false;
+          if (FieldRec->isAnyDestructorNoReturn())
+            data().IsAnyDestructorNoReturn = true;
+        }
         if (FieldRec->hasObjectMember())
           setHasObjectMember(true);
         if (FieldRec->hasVolatileMember())
