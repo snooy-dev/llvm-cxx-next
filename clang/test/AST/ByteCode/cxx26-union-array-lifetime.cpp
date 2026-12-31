@@ -1,7 +1,7 @@
 // RUN: %clang_cc1 -std=c++23 -verify=pre26,ref23 %s
 // RUN: %clang_cc1 -std=c++23 -fexperimental-new-constant-interpreter -verify=pre26,new23 %s
-// RUN: %clang_cc1 -std=c++26 -verify=cxx26 %s
-// RUN: %clang_cc1 -std=c++26 -fexperimental-new-constant-interpreter -verify=cxx26 %s
+// RUN: %clang_cc1 -std=c++26 -verify=cxx26,ref26 %s
+// RUN: %clang_cc1 -std=c++26 -fexperimental-new-constant-interpreter -verify=cxx26,new26 %s
 
 using I = int;
 struct S {
@@ -51,7 +51,7 @@ static_assert(!Tag<s>::live && Tag<full>::live);
 
 void *operator new(__SIZE_TYPE__, void *) noexcept;
 struct Restart {
-  union { int a[2]; }; // cxx26-note {{subobject declared here}}
+  union { int a[2]; }; // cxx26-note 3 {{subobject declared here}}
   constexpr Restart(bool init) : a{1, 2} {
     a[1].~I();
     if (init)
@@ -64,6 +64,28 @@ constexpr Restart replaced(true);
 static_assert(replaced.a[1] == 42);
 constexpr Restart indeterminate(false); // cxx26-error {{constexpr variable 'indeterminate' must be initialized by a constant expression}} \
                                         // cxx26-note {{subobject 'a' is not initialized}}
+
+// A replacement without an initializer is alive. Copying the union must
+// not restore the value from before its lifetime began.
+constexpr Restart transfer(bool assign, bool init) {
+  Restart src(init);
+  if (assign) {
+    Restart dst(true);
+    dst = src; // ref26-note {{subobject 'a' is not initialized}} \
+               // ref26-note {{in call to 'dst.operator=(src)'}}
+    return dst;
+  }
+  return src; // ref26-note {{subobject 'a' is not initialized}} \
+              // ref26-note {{in call to 'Restart(src)'}}
+}
+constexpr Restart badCopy = transfer(false, false); // cxx26-error {{constexpr variable 'badCopy' must be initialized by a constant expression}} \
+                                                    // ref26-note {{in call to 'transfer(false, false)'}} \
+                                                    // new26-note {{subobject 'a' is not initialized}}
+constexpr Restart badAssign = transfer(true, false); // cxx26-error {{constexpr variable 'badAssign' must be initialized by a constant expression}} \
+                                                     // ref26-note {{in call to 'transfer(true, false)'}} \
+                                                     // new26-note {{subobject 'a' is not initialized}}
+static_assert(transfer(false, true).a[1] == 42);
+static_assert(transfer(true, true).a[1] == 42);
 
 struct Nested {
   union { int a[2][2]; };
@@ -78,14 +100,28 @@ static_assert(nestedCopy.a[1][1] == 4);
 
 struct Item { int i; };
 struct Records {
-  union { Item a[2]; };
-  constexpr Records() : a{{1}, {2}} { a[1].~Item(); }
+  union {
+    Item a[2];
+    Item other[2];
+  };
+  constexpr Records(bool end = true) : a{{1}, {2}} {
+    if (end)
+      a[1].~Item();
+  }
 };
+constexpr Records allRecords(false);
+static_assert(__builtin_is_within_lifetime(&allRecords.a[1]));
+static_assert(!__builtin_is_within_lifetime(&allRecords.other[1]));
 constexpr Records records;
 static_assert(records.a[0].i == 1);
+static_assert(__builtin_is_within_lifetime(&records.a[0]));
+static_assert(__builtin_is_within_lifetime(&records.a[0].i));
 static_assert(!__builtin_is_within_lifetime(&records.a[1]));
+static_assert(!__builtin_is_within_lifetime(&records.a[1].i));
 constexpr Records recordCopy = records;
+static_assert(__builtin_is_within_lifetime(&recordCopy.a[0]));
 static_assert(!__builtin_is_within_lifetime(&recordCopy.a[1]));
+static_assert(!__builtin_is_within_lifetime(&recordCopy.a[1].i));
 
 using P = int *;
 struct Pointers {
