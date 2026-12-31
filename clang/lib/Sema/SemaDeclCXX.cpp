@@ -1487,6 +1487,7 @@ static bool checkTupleLikeDecomposition(Sema &S,
     if (E.isInvalid())
       return true;
 
+    E = S.MaybeCreateExprWithCleanups(E.get());
     B->setBinding(T, E.get());
     I++;
   }
