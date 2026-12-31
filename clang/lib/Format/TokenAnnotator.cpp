@@ -1863,24 +1863,6 @@ private:
       break;
     }
 
-    // In A...[I] && a[0] < 1, the comparison rules out a declarator. Wait
-    // until we can distinguish it from a template-id in T...[I] *f<U>().
-    if (IsCpp && Tok->isNot(tok::equal) &&
-        Tok->isOneOf(TT_BinaryOperator, TT_TrailingUnaryOperator,
-                     tok::question)) {
-      while (Prev && Prev->is(tok::r_square) && Prev->MatchingParen)
-        Prev = Prev->MatchingParen->getPreviousNonComment();
-      if (!Prev || Prev->isNot(tok::identifier))
-        return true;
-      auto *Op = Prev->getPreviousNonComment();
-      while (Op && Op->is(tok::l_paren))
-        Op = Op->getPreviousNonComment();
-      if (Op && Op->endsSequence(TT_PointerOrReference, tok::r_square) &&
-          !Op->isTypeFinalized() &&
-          Op->getPreviousNonComment()->closesPackIndex()) {
-        Op->setType(TT_BinaryOperator);
-      }
-    }
     return true;
   }
 
@@ -2109,6 +2091,24 @@ public:
       if (!consumeToken())
         return LT_Invalid;
     }
+
+    // Wait until delimiters and casts are annotated to distinguish
+    // A...[I] && f(n) < 1 from T...[I] *f<U>().
+    for (auto *Op : PackIndexOperators) {
+      if (Op->isNot(TT_PointerOrReference) || Op->isTypeFinalized() ||
+          !hasExpressionOperand(*Op)) {
+        continue;
+      }
+      Op->setType(TT_BinaryOperator);
+      // In A...[I] * *p + 1 the second '*' is a dereference.
+      for (auto *Prefix = Op->getNextNonComment();
+           Prefix && Prefix->is(TT_PointerOrReference) &&
+           !Prefix->isTypeFinalized();
+           Prefix = Prefix->getNextNonComment()) {
+        Prefix->setType(TT_UnaryOperator);
+      }
+    }
+
     if (const auto Type = Line.Type; Type == LT_AccessModifier ||
                                      Type == LT_RequiresExpression ||
                                      Type == LT_SimpleRequirement) {
@@ -3072,8 +3072,46 @@ private:
     return false;
   }
 
+  static bool hasExpressionOperand(const FormatToken &Op) {
+    const auto *Tok = Op.getNextNonComment();
+    unsigned Parens = 0;
+    while (Tok && Tok->isOneOf(tok::l_paren, TT_UnaryOperator,
+                               TT_PointerOrReference)) {
+      if (Tok->is(tok::l_paren)) {
+        // A parenthesized declarator such as *(f)(int) can look like a cast.
+        if (Tok->MatchingParen && Tok->MatchingParen->is(TT_CastRParen) &&
+            !Tok->startsSequence(tok::l_paren, tok::identifier, tok::r_paren,
+                                 tok::l_paren)) {
+          return true;
+        }
+        ++Parens;
+      }
+      Tok = Tok->getNextNonComment();
+    }
+    if (!Tok || Tok->isNot(tok::identifier))
+      return false;
+
+    // Skip postfix groups. An operator inside an initializer or array bound
+    // does not rule out a declaration, e.g. T...[I] *p(n + 1).
+    while ((Tok = Tok->getNextNonComment())) {
+      if (Tok->isOneOf(tok::l_paren, tok::l_square, TT_TemplateOpener) &&
+          Tok->MatchingParen) {
+        Tok = Tok->MatchingParen;
+      } else if (Tok->startsSequence(tok::coloncolon, tok::identifier)) {
+        Tok = Tok->getNextNonComment();
+      } else if (Parens && Tok->is(tok::r_paren)) {
+        --Parens;
+      } else {
+        return Tok->isNot(tok::equal) &&
+               Tok->isOneOf(TT_BinaryOperator, TT_TrailingUnaryOperator,
+                            tok::question, tok::period, tok::arrow);
+      }
+    }
+    return false;
+  }
+
   /// Return the type of the given token assuming it is * or &.
-  TokenType determineStarAmpUsage(const FormatToken &Tok, bool IsExpression,
+  TokenType determineStarAmpUsage(FormatToken &Tok, bool IsExpression,
                                   bool InTemplateArgument) {
     if (Style.isJavaScript())
       return TT_BinaryOperator;
@@ -3166,7 +3204,7 @@ private:
 
       // A pack index can denote a type or an expression. Rule out a
       // declarator before using the usual pointer and reference heuristics.
-      if ((Tok.is(tok::amp) && NextToken->is(tok::amp)) ||
+      if ((Tok.is(tok::amp) && NextToken->isOneOf(tok::amp, tok::star)) ||
           NextToken->Tok.isSimpleTypeSpecifier(LangOpts) ||
           (NextNonParen &&
            NextNonParen->isOneOf(TT_LambdaLSquare, TT_RequiresExpression,
@@ -3187,6 +3225,7 @@ private:
                           tok::kw_co_return, tok::kw_co_yield)) {
         return TT_BinaryOperator;
       }
+      PackIndexOperators.push_back(&Tok);
     }
 
     if (NextNonParen && (NextNonParen->Tok.isLiteral() ||
@@ -3292,6 +3331,7 @@ private:
   }
 
   SmallVector<Context, 8> Contexts;
+  SmallVector<FormatToken *, 2> PackIndexOperators;
 
   const FormatStyle &Style;
   AnnotatedLine &Line;

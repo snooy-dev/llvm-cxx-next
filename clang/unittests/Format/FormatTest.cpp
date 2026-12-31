@@ -13472,6 +13472,13 @@ TEST_F(FormatTest, PackIndexingBeforeParenthesizedOperands) {
                              "  A...[0] && f(a[n]) != 0;\n"
                              "  A...[0] & ((n)) + 1;\n"
                              "  A...[0] * (*a) + 1;\n"
+                             "  A...[0] * *a + 1;\n"
+                             "  A...[0] * *(a + 1);\n"
+                             "  A...[0] & *a;\n"
+                             "  A...[0] * (int)(n);\n"
+                             "  A...[0] * make(n).value;\n"
+                             "  A...[0] && ns::f(n) == 1;\n"
+                             "  A...[0] * (p->value + 1);\n"
                              "}";
   verifyFormat(Code);
   verifyGoogleFormat(Code);
@@ -13480,12 +13487,18 @@ TEST_F(FormatTest, PackIndexingBeforeParenthesizedOperands) {
                "  T...[0] *(*fp)(int);\n"
                "  T...[0] *p[2];\n"
                "  T...[0] *(q);\n"
+               "  T...[0] *(fn)(int);\n"
+               "  T...[0] *(s)(p[0] + 1);\n"
+               "  T...[0] **pp = p;\n"
                "  T...[0] *r(p[0] + 1);\n"
                "}");
   verifyGoogleFormat("void g() {\n"
                      "  T...[0]* (*fp)(int);\n"
                      "  T...[0]* p[2];\n"
                      "  T...[0]*(q);\n"
+                     "  T...[0]*(fn)(int);\n"
+                     "  T...[0]*(s)(p[0] + 1);\n"
+                     "  T...[0]** pp = p;\n"
                      "  T...[0]* r(p[0] + 1);\n"
                      "}");
 }
