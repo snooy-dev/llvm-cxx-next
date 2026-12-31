@@ -7601,10 +7601,15 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
 }
 
 template <class Emitter> struct Compiler<Emitter>::TryScope {
+  struct HandlerInfo {
+    uint32_t Label;
+    SmallVector<Scope::Local, 1> Objects;
+  };
+
   const CXXTryStmt *Try;
   VariableScope<Emitter> *OuterScope;
   TryScope *Parent;
-  llvm::SmallMapVector<const CXXCatchStmt *, uint32_t, 2> Handlers;
+  llvm::SmallMapVector<const CXXCatchStmt *, HandlerInfo, 2> Handlers;
 };
 
 template <class Emitter>
@@ -7628,25 +7633,36 @@ bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
         CompilingFunction->getBody() == T->Try)
       return this->discard(E);
 
-    if (const VarDecl *VD = Handler->getExceptionDecl();
-        VD && VD->getType()->isReferenceType())
-      return this->discard(E);
-
     // Carry the value across scope cleanup on the operand stack. A catch-all
     // can be reached from throws of different types and needs no value.
     if (!this->visit(Operand))
       return false;
-    if (!Handler->getExceptionDecl() &&
-        !this->emitPop(classifyPrim(Operand), E))
+    const VarDecl *VD = Handler->getExceptionDecl();
+    if (!VD && !this->emitPop(classifyPrim(Operand), E))
       return false;
     for (auto *C = VarScope; C != T->OuterScope; C = C->getParent())
       if (!C->destroyLocals(E))
         return false;
 
     auto [It, Inserted] = T->Handlers.try_emplace(Handler);
+    auto &Target = It->second;
     if (Inserted)
-      It->second = this->getLabel();
-    return this->jump(It->second, E);
+      Target.Label = this->getLabel();
+
+    if (VD && VD->getType()->isReferenceType()) {
+      // Keep the throw site for lifetime diagnostics, but destroy the
+      // exception object with the handler's locals.
+      PrimType PT = classifyPrim(Operand);
+      Descriptor *D =
+          P.createDescriptor(Operand, PT, nullptr, /*IsConst=*/false,
+                             /*IsTemporary=*/true);
+      Scope::Local Object = this->createLocal(D);
+      if (!this->emitSetLocal(PT, Object.Offset, E) ||
+          !this->emitGetPtrLocal(Object.Offset, E))
+        return false;
+      Target.Objects.push_back(Object);
+    }
+    return this->jump(Target.Label, E);
   }
 
   return this->discard(Operand) && this->emitUncaughtException(E);
@@ -7668,11 +7684,13 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
     return true;
 
   uint32_t EndLabel = this->getLabel();
-  for (auto [Handler, Label] : T.Handlers) {
+  for (const auto &[Handler, Target] : T.Handlers) {
     if (!this->jump(EndLabel, S))
       return false;
-    this->emitLabel(Label);
+    this->emitLabel(Target.Label);
     LocalScope<Emitter> Scope(this);
+    for (const auto &Object : Target.Objects)
+      Scope.addLocal(Object);
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
       QualType Ty = VD->getType();
       PrimType PT = classifyPrim(Ty);
