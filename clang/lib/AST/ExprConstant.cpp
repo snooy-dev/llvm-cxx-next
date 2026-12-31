@@ -793,6 +793,10 @@ namespace {
     /// initialized after CurrentCall and CallStackDepth.
     CallStackFrame BottomFrame;
 
+    /// [except.handle] The currently handled exception is visible to functions
+    /// called by the handler, including those with no enclosing try-block.
+    APValue::LValueBase HandledException;
+
     /// A stack of values whose lifetimes end at the end of some surrounding
     /// evaluation frame.
     llvm::SmallVector<Cleanup, 16> CleanupStack;
@@ -5889,10 +5893,8 @@ struct StmtResult {
   struct ThrownInteger {
     const CXXThrowExpr *Throw;
     APValue::LValueBase Object;
-    bool FromCall = false;
   };
   ThrownInteger Exception = {};
-  ThrownInteger HandledException = {};
 
   const IntegerExceptionScope *ActiveTry = nullptr;
 };
@@ -6096,23 +6098,6 @@ bool canPropagateIntegerException(const CallExpr *E) {
 
 // [except.handle] Match in source order, ignoring top-level cv-qualifiers.
 // A matching reference handler must not be skipped in favor of a later one.
-static bool matchesIntegerException(const ASTContext &Ctx,
-                                    const CXXCatchStmt *Handler,
-                                    QualType Type) {
-  QualType Caught = Handler->getCaughtType();
-  return Caught.isNull() ||
-         Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type);
-}
-
-const CXXCatchStmt *FindIntegerExceptionHandler(const ASTContext &Ctx,
-                                                const CXXTryStmt *Try,
-                                                QualType Type) {
-  for (unsigned I = 0; I != Try->getNumHandlers(); ++I)
-    if (matchesIntegerException(Ctx, Try->getHandler(I), Type))
-      return Try->getHandler(I);
-  return nullptr;
-}
-
 const CXXCatchStmt *
 IntegerExceptionScope::findHandler(const ASTContext &Ctx, QualType Type,
                                    unsigned *Selector) const {
@@ -6122,11 +6107,10 @@ IntegerExceptionScope::findHandler(const ASTContext &Ctx, QualType Type,
     for (unsigned I = 0; I != Block->getNumHandlers(); ++I) {
       ++Index;
       const CXXCatchStmt *Handler = Block->getHandler(I);
-      if (!matchesIntegerException(Ctx, Handler, Type))
+      QualType Caught = Handler->getCaughtType();
+      if (!Caught.isNull() &&
+          !Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type))
         continue;
-      if (const VarDecl *VD = Handler->getExceptionDecl();
-          VD && VD->getType()->isReferenceType())
-        return nullptr;
       if (Selector)
         *Selector = Index;
       return Handler;
@@ -6272,15 +6256,11 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     const auto *Throw = cast<CXXThrowExpr>(S);
     const Expr *Operand = Throw->getSubExpr();
     if (Info.getLangOpts().CPlusPlus26 && !Operand) {
-      if (!Result.HandledException.Object) {
+      if (!Info.HandledException) {
         Info.FFDiag(Throw, diag::note_constexpr_no_active_exception);
         return ESR_Failed;
       }
-      if (Result.HandledException.FromCall) {
-        Info.FFDiag(Throw, diag::note_constexpr_uncaught_exception);
-        return ESR_Failed;
-      }
-      Result.Exception = {Throw, Result.HandledException.Object};
+      Result.Exception = {Throw, Info.HandledException};
       return ESR_Thrown;
     }
     if (canEvaluateIntegerThrow(Info.getLangOpts(), Throw)) {
@@ -6288,8 +6268,9 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       APSInt Value;
       if (!EvaluateInteger(Operand, Value, Info) || !Scope.destroy())
         return ESR_Failed;
+      // Keep the same object after the throwing frame has been unwound.
       Result.Exception = {
-          Throw, Info.CurrentCall->createException(Operand, std::move(Value))};
+          Throw, Info.BottomFrame.createException(Operand, std::move(Value))};
       return ESR_Thrown;
     }
     [[fallthrough]];
@@ -6718,7 +6699,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     // the handler binds a reference to const.
     QualType Type = Object.getType().getUnqualifiedType();
     const CXXCatchStmt *Handler =
-        FindIntegerExceptionHandler(Info.Ctx, Try, Type);
+        IntegerExceptionScope{Try, nullptr}.findHandler(Info.Ctx, Type);
     if (!Handler)
       return ESR_Thrown;
 
@@ -6731,8 +6712,8 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       return ESR_Failed;
     }
 
-    APValue &Value = *Info.CurrentCall->getTemporary(Object.get<const Expr *>(),
-                                                     Object.getVersion());
+    APValue &Value = *Info.BottomFrame.getTemporary(Object.get<const Expr *>(),
+                                                    Object.getVersion());
     BlockScopeRAII Scope(Info);
     if (const VarDecl *VD = Handler->getExceptionDecl()) {
       LValue LV;
@@ -6745,7 +6726,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
         Param = Value;
       }
     }
-    llvm::SaveAndRestore Previous(Result.HandledException, Result.Exception);
+    llvm::SaveAndRestore Previous(Info.HandledException, Object);
     Result.Exception = {};
     ESR = EvaluateStmt(Result, Info, Handler->getHandlerBlock());
     if (ESR == ESR_Failed || !Scope.destroy())
@@ -6753,7 +6734,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
 
     // [except.throw] A nested handler can catch a rethrow while the outer
     // handler for the same exception is still active.
-    if (Previous.get().Object != Object && Result.Exception.Object != Object &&
+    if (Previous.get() != Object && Result.Exception.Object != Object &&
         !HandleDestruction(Info, Handler->getEndLoc(), Object, Value, Type))
       return ESR_Failed;
     return ESR;
@@ -6764,22 +6745,16 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
 static EvalStmtResult EvaluateFunctionBody(StmtResult &Result, EvalInfo &Info,
                                            const Stmt *Body,
                                            StmtResult *Caller = nullptr) {
+  if (Caller)
+    Result.ActiveTry = Caller->ActiveTry;
   EvalStmtResult ESR = EvaluateStmt(Result, Info, Body);
   if (ESR != ESR_Thrown)
     return ESR;
-  // Check the caller's handlers while the throw site and call stack are
-  // still available for diagnostics. Only a fresh throw can cross the call.
-  const Expr *Operand = Result.Exception.Throw->getSubExpr();
-  if (Caller && Operand &&
-      Caller->ActiveTry->findHandler(Info.Ctx, Operand->getType())) {
-    // The callee's exception storage expires with its frame.
-    CallStackFrame *Frame = Info.CurrentCall;
-    APValue *Value =
-        Frame->getTemporary(Operand, Result.Exception.Object.getVersion());
-    Caller->Exception = {
-        Result.Exception.Throw,
-        Frame->Caller->createException(Operand, std::move(Value->getInt())),
-        /*FromCall=*/true};
+  // Check all eligible callers while the throw site and call stack are still
+  // available for diagnostics. A rethrow has no operand of its own.
+  if (Caller && Caller->ActiveTry->findHandler(
+                    Info.Ctx, Result.Exception.Object.getType())) {
+    Caller->Exception = Result.Exception;
     return ESR_Thrown;
   }
   Info.FFDiag(Result.Exception.Throw, diag::note_constexpr_uncaught_exception);

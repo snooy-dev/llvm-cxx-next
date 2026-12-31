@@ -2229,29 +2229,76 @@ bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
 
 bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
              const IntegerExceptionScope *TryBlocks) {
-  InterpState::CallHandler Handler{S.Current, TryBlocks};
+  InterpState::CallHandler Handler{S.Current, TryBlocks, S.ActiveCallHandler};
   llvm::SaveAndRestore Active(S.ActiveCallHandler, &Handler);
   if (!Call(S, OpPC, Func, 0))
     return false;
 
-  // A normal return has selector zero. On an exceptional return the
-  // integer is already on the stack, below the handler selector.
-  if (Handler.CatchAll)
-    S.Stk.discardSlow();
   S.Stk.push<Integral<32, false>>(Integral<32, false>::from(Handler.Selector));
   return true;
 }
 
-bool PropagateException(InterpState &S, CodePtr OpPC, const Expr *Operand) {
-  auto *Target = S.ActiveCallHandler;
-  if (!Target || Target->Caller != S.Current->getCaller())
-    return UncaughtException(S, OpPC);
+bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
+                        const IntegerExceptionScope *TryBlocks) {
+  if (!D && S.HandledExceptions.empty()) {
+    S.FFDiag(S.Current->getSource(OpPC),
+             diag::note_constexpr_no_active_exception)
+        << S.Current->getRange(OpPC);
+    return false;
+  }
 
-  const CXXCatchStmt *Handler = Target->TryBlocks->findHandler(
-      S.getASTContext(), Operand->getType(), &Target->Selector);
-  if (!Handler)
-    return UncaughtException(S, OpPC);
-  Target->CatchAll = !Handler->getExceptionDecl();
+  // Find the destination before unwinding, so an uncaught exception is
+  // diagnosed at the throw or rethrow with the original call stack.
+  QualType Type =
+      D ? D->getType() : S.HandledExceptions.back()->getDescriptor()->getType();
+  InterpState::CallHandler Local{S.Current, TryBlocks, S.ActiveCallHandler};
+  auto *Target = &Local;
+  while (!Target->TryBlocks ||
+         !Target->TryBlocks->findHandler(S.getASTContext(), Type,
+                                         &Target->Selector)) {
+    // Zero is a normal return. An unmatched frame must unwind and return
+    // to its caller without executing the statements after the call.
+    Target->Selector = ~0u;
+    if (!Target->Parent ||
+        Target->Parent->Caller != Target->Caller->getCaller()) {
+      S.FFDiag(S.Current->getSource(OpPC),
+               diag::note_constexpr_uncaught_exception)
+          << S.Current->getRange(OpPC);
+      return false;
+    }
+    Target = Target->Parent;
+  }
+
+  Block *Object;
+  if (D) {
+    // The lifetime of an exception object is independent of the throwing
+    // frame. Use the evaluation allocator and normal block lifetime checks.
+    void *Mem = S.allocate(Block::allocSize(D, Block::Local));
+    Object = new (Mem) Block(S.EvalID, D, Block::Local);
+    Object->invokeCtor();
+    new (&Object->getBlockDesc<LocalInlineDescriptor>())
+        LocalInlineDescriptor();
+    INT_TYPE_SWITCH(D->getPrimType(), Object->deref<T>() = S.Stk.pop<T>());
+    Pointer(Object).initialize();
+  } else {
+    Object = S.HandledExceptions.back();
+  }
+  S.PendingExceptions.push_back(Object);
+  S.Stk.push<Integral<32, false>>(Integral<32, false>::from(Local.Selector));
+  return true;
+}
+
+bool BeginCatch(InterpState &S, bool HasBinding) {
+  Block *Object = S.PendingExceptions.pop_back_val();
+  S.HandledExceptions.push_back(Object);
+  if (HasBinding)
+    S.Stk.push<Pointer>(Object);
+  return true;
+}
+
+bool EndCatch(InterpState &S) {
+  S.discardExceptions(S.PendingExceptions.size(),
+                      S.HandledExceptions.size() - 1);
   return true;
 }
 
@@ -3941,6 +3988,8 @@ PRESERVE_NONE static bool BCP(InterpState &S, CodePtr OpPC, int32_t Offset,
   // PC after reading the BCP opcode and both Offset/PT arguments.
   [[maybe_unused]] CodePtr PCBefore = S.PC;
   size_t StackSizeBefore = S.Stk.size();
+  unsigned PendingDepth = S.PendingExceptions.size();
+  unsigned HandledDepth = S.HandledExceptions.size();
 
   // Speculation depth must be at least 1 here, since we must have
   // passed a StartSpeculation op before.
@@ -3999,6 +4048,7 @@ PRESERVE_NONE static bool BCP(InterpState &S, CodePtr OpPC, int32_t Offset,
       return Invalid(S, OpPC);
 
     S.Stk.clearTo(StackSizeBefore);
+    S.discardExceptions(PendingDepth, HandledDepth);
     S.Stk.push<Integral<32, true>>(Integral<32, true>::from(0));
   }
 

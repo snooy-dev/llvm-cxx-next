@@ -113,7 +113,10 @@ bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
           uint32_t VarArgSize);
 bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
              const IntegerExceptionScope *TryBlocks);
-bool PropagateException(InterpState &S, CodePtr OpPC, const Expr *Operand);
+bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
+                        const IntegerExceptionScope *TryBlocks);
+bool BeginCatch(InterpState &S, bool HasBinding);
+bool EndCatch(InterpState &S);
 bool CallVirt(InterpState &S, CodePtr OpPC, const Function *Func,
               uint32_t VarArgSize);
 bool CallBI(InterpState &S, CodePtr OpPC, const CallExpr *CE,
@@ -3701,18 +3704,6 @@ bool CopyMemberPtrPath(InterpState &S, const RecordDecl *Entry, bool IsDerived);
 inline bool Unsupported(InterpState &S, CodePtr OpPC) {
   const SourceLocation &Loc = S.Current->getLocation(OpPC);
   S.FFDiag(Loc, diag::note_constexpr_stmt_expr_unsupported)
-      << S.Current->getRange(OpPC);
-  return false;
-}
-
-inline bool NoActiveException(InterpState &S, CodePtr OpPC) {
-  S.FFDiag(S.Current->getSource(OpPC), diag::note_constexpr_no_active_exception)
-      << S.Current->getRange(OpPC);
-  return false;
-}
-
-inline bool UncaughtException(InterpState &S, CodePtr OpPC) {
-  S.FFDiag(S.Current->getSource(OpPC), diag::note_constexpr_uncaught_exception)
       << S.Current->getRange(OpPC);
   return false;
 }

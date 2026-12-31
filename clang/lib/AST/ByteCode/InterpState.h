@@ -275,10 +275,16 @@ public:
   struct CallHandler {
     const InterpFrame *Caller;
     const IntegerExceptionScope *TryBlocks;
+    CallHandler *Parent;
     unsigned Selector = 0;
-    bool CatchAll = false;
   };
   CallHandler *ActiveCallHandler = nullptr;
+
+  // A cleanup can handle another exception while unwinding. A rethrow can
+  // put the same object on both stacks, or in several nested handlers.
+  SmallVector<Block *, 1> PendingExceptions;
+  SmallVector<Block *, 1> HandledExceptions;
+  void discardExceptions(unsigned PendingDepth, unsigned HandledDepth);
 
   /// Source location of the evaluating expression
   SourceLocation EvalLocation;

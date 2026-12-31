@@ -70,6 +70,7 @@ bool InterpState::inConstantContext() const {
 InterpState::~InterpState() {
   assert(Current->isBottomFrame());
 
+  discardExceptions(0, 0);
   while (DeadBlocks) {
     DeadBlock *Next = DeadBlocks->Next;
 
@@ -81,6 +82,19 @@ InterpState::~InterpState() {
     std::free(DeadBlocks);
     DeadBlocks = Next;
   }
+}
+
+void InterpState::discardExceptions(unsigned PendingDepth,
+                                    unsigned HandledDepth) {
+  auto Release = [&](Block *Object) {
+    if (!llvm::is_contained(PendingExceptions, Object) &&
+        !llvm::is_contained(HandledExceptions, Object))
+      deallocate(Object);
+  };
+  while (PendingExceptions.size() > PendingDepth)
+    Release(PendingExceptions.pop_back_val());
+  while (HandledExceptions.size() > HandledDepth)
+    Release(HandledExceptions.pop_back_val());
 }
 
 void InterpState::cleanup() {

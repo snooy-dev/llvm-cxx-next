@@ -519,12 +519,9 @@ protected:
   struct TryScope;
   TryScope *CurrentTry = nullptr;
   struct CatchScope;
-  CatchScope *CurrentCatch = nullptr;
-  struct ExceptionObject;
-  bool emitCatch(const Expr *E, TryScope *T, const CXXCatchStmt *Handler,
-                 ExceptionObject Object);
+  bool canPropagateFromFunction() const;
   bool emitCallWithHandlers(const CallExpr *E, const Function *Func);
-  bool emitIntegerThrow(const CXXThrowExpr *E, ExceptionObject Object);
+  bool emitExceptionDispatch(const Expr *E);
 
   /// In a destructor body: where a return jumps to, so the subobjects are
   /// still destroyed. See compileDestructor().

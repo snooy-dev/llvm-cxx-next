@@ -323,22 +323,19 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 
 ### C++ Language Changes
 - In C++26 mode, both constant evaluators now support a subset of
-  [P3068R6](https://wg21.link/P3068R6). A standalone `throw` statement
-  can throw a built-in integer to a handler in the same function. The
-  handler can catch the same type by value or by lvalue reference, or use
-  `catch (...)`. A standalone `throw;` rethrows the same exception object
-  to an enclosing handler in that function. Changes through a reference
-  persist across a rethrow. Changes to a by-value parameter do not.
-  Integer promotions do not apply to handler matching. Ordinary block
-  cleanups run before the handler.
-  A standalone direct call to a potentially throwing `constexpr void`
-  function can now propagate a fresh integer exception one frame to a
-  by-value handler or `catch (...)` in the caller. The callee's locals
-  are destroyed before the caller's try-block locals. Cross-call reference
-  binding and rethrows, indirect calls, and constructor or destructor
-  function-try-blocks remain unsupported. Propagation excludes virtual
-  and variadic functions, overloaded operators, and calls that require
-  temporary destruction. The evaluators do not handle throws within
+  [P3068R6](https://wg21.link/P3068R6). Standalone `throw` statements
+  can throw and rethrow built-in integers across multiple standalone
+  direct calls to potentially throwing `constexpr void` functions.
+  Handlers can catch the same type by value or by lvalue reference, or
+  use `catch (...)`. Integer promotions do not apply to handler matching.
+  A reference binds to the same exception object across rethrows, even
+  when a handler calls a helper that executes `throw;`. Changes to a
+  by-value parameter do not affect the exception object. Ordinary block
+  cleanups run before handler entry, starting in the throwing function.
+  Indirect calls and constructor or destructor function-try-blocks
+  remain unsupported. Propagation excludes virtual and variadic
+  functions, overloaded operators, and calls that require temporary
+  destruction. The evaluators do not handle throws within
   larger expressions or operands that require temporary destruction.
   The `__cpp_constexpr_exceptions` macro remains undefined.
 
