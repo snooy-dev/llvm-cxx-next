@@ -5889,9 +5889,12 @@ struct StmtResult {
   struct ThrownInteger {
     const CXXThrowExpr *Throw;
     APValue::LValueBase Object;
+    bool FromCall = false;
   };
   ThrownInteger Exception = {};
-  APValue::LValueBase HandledException = {};
+  ThrownInteger HandledException = {};
+
+  const IntegerExceptionScope *ActiveTry = nullptr;
 };
 
 struct TempVersionRAII {
@@ -5911,6 +5914,7 @@ struct TempVersionRAII {
 static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
                                    const Stmt *S,
                                    const SwitchCase *SC = nullptr);
+static bool EvaluateExprStmt(StmtResult &Result, EvalInfo &Info, const Expr *E);
 
 /// Helper to implement named break/continue. Returns 'true' if the evaluation
 /// result should be propagated up. Otherwise, it sets the evaluation result
@@ -6073,17 +6077,60 @@ bool canEvaluateIntegerThrow(const LangOptions &LangOpts,
          Operand->getType()->isIntegerType();
 }
 
+bool canPropagateIntegerException(const CallExpr *E) {
+  if (E->containsErrors() || !E->getType()->isVoidType() ||
+      !isa<DeclRefExpr, MemberExpr>(E->getCallee()->IgnoreParenImpCasts()))
+    return false;
+
+  const FunctionDecl *FD = E->getDirectCallee();
+  if (!FD || !FD->isConstexpr() || FD->isConsteval() || FD->isVariadic() ||
+      FD->getBuiltinID() || FD->isOverloadedOperator())
+    return false;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(FD))
+    if (MD->isVirtual() || isa<CXXDestructorDecl>(MD))
+      return false;
+
+  ExceptionSpecificationType Spec = FD->getExceptionSpecType();
+  return Spec == EST_None || isExplicitThrowExceptionSpec(Spec);
+}
+
+// [except.handle] Match in source order, ignoring top-level cv-qualifiers.
+// A matching reference handler must not be skipped in favor of a later one.
+static bool matchesIntegerException(const ASTContext &Ctx,
+                                    const CXXCatchStmt *Handler,
+                                    QualType Type) {
+  QualType Caught = Handler->getCaughtType();
+  return Caught.isNull() ||
+         Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type);
+}
+
 const CXXCatchStmt *FindIntegerExceptionHandler(const ASTContext &Ctx,
                                                 const CXXTryStmt *Try,
                                                 QualType Type) {
-  // [except.handle] Match in source order, ignoring top-level cv-qualifiers.
-  // A matching reference handler must not be skipped in favor of a later one.
-  for (unsigned I = 0; I != Try->getNumHandlers(); ++I) {
-    const CXXCatchStmt *Handler = Try->getHandler(I);
-    QualType Caught = Handler->getCaughtType();
-    if (Caught.isNull() ||
-        Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type))
+  for (unsigned I = 0; I != Try->getNumHandlers(); ++I)
+    if (matchesIntegerException(Ctx, Try->getHandler(I), Type))
+      return Try->getHandler(I);
+  return nullptr;
+}
+
+const CXXCatchStmt *
+IntegerExceptionScope::findHandler(const ASTContext &Ctx, QualType Type,
+                                   unsigned *Selector) const {
+  unsigned Index = 0;
+  for (auto *Scope = this; Scope; Scope = Scope->Outer) {
+    const CXXTryStmt *Block = Scope->Try;
+    for (unsigned I = 0; I != Block->getNumHandlers(); ++I) {
+      ++Index;
+      const CXXCatchStmt *Handler = Block->getHandler(I);
+      if (!matchesIntegerException(Ctx, Handler, Type))
+        continue;
+      if (const VarDecl *VD = Handler->getExceptionDecl();
+          VD && VD->getType()->isReferenceType())
+        return nullptr;
+      if (Selector)
+        *Selector = Index;
       return Handler;
+    }
   }
   return nullptr;
 }
@@ -6225,11 +6272,15 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     const auto *Throw = cast<CXXThrowExpr>(S);
     const Expr *Operand = Throw->getSubExpr();
     if (Info.getLangOpts().CPlusPlus26 && !Operand) {
-      if (!Result.HandledException) {
+      if (!Result.HandledException.Object) {
         Info.FFDiag(Throw, diag::note_constexpr_no_active_exception);
         return ESR_Failed;
       }
-      Result.Exception = {Throw, Result.HandledException};
+      if (Result.HandledException.FromCall) {
+        Info.FFDiag(Throw, diag::note_constexpr_uncaught_exception);
+        return ESR_Failed;
+      }
+      Result.Exception = {Throw, Result.HandledException.Object};
       return ESR_Thrown;
     }
     if (canEvaluateIntegerThrow(Info.getLangOpts(), Throw)) {
@@ -6254,8 +6305,10 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
         // FIXME: Do we need the FullExpressionRAII object here?
         // VisitExprWithCleanups should create one when necessary.
         FullExpressionRAII Scope(Info);
-        if (!EvaluateIgnoredValue(Info, E) || !Scope.destroy())
+        if (!EvaluateExprStmt(Result, Info, E) || !Scope.destroy())
           return ESR_Failed;
+        if (Result.Exception.Throw)
+          return ESR_Thrown;
       }
       return ESR_Succeeded;
     }
@@ -6651,7 +6704,12 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     return EvaluateStmt(Result, Info, cast<SwitchCase>(S)->getSubStmt(), Case);
   case Stmt::CXXTryStmtClass: {
     const auto *Try = cast<CXXTryStmt>(S);
-    EvalStmtResult ESR = EvaluateStmt(Result, Info, Try->getTryBlock(), Case);
+    EvalStmtResult ESR;
+    {
+      const IntegerExceptionScope Block{Try, Result.ActiveTry};
+      llvm::SaveAndRestore Active(Result.ActiveTry, &Block);
+      ESR = EvaluateStmt(Result, Info, Try->getTryBlock(), Case);
+    }
     if (ESR != ESR_Thrown)
       return ESR;
 
@@ -6687,7 +6745,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
         Param = Value;
       }
     }
-    llvm::SaveAndRestore Previous(Result.HandledException, Object);
+    llvm::SaveAndRestore Previous(Result.HandledException, Result.Exception);
     Result.Exception = {};
     ESR = EvaluateStmt(Result, Info, Handler->getHandlerBlock());
     if (ESR == ESR_Failed || !Scope.destroy())
@@ -6695,7 +6753,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
 
     // [except.throw] A nested handler can catch a rethrow while the outer
     // handler for the same exception is still active.
-    if (Previous.get() != Object && Result.Exception.Object != Object &&
+    if (Previous.get().Object != Object && Result.Exception.Object != Object &&
         !HandleDestruction(Info, Handler->getEndLoc(), Object, Value, Type))
       return ESR_Failed;
     return ESR;
@@ -6704,11 +6762,26 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
 }
 
 static EvalStmtResult EvaluateFunctionBody(StmtResult &Result, EvalInfo &Info,
-                                           const Stmt *Body) {
+                                           const Stmt *Body,
+                                           StmtResult *Caller = nullptr) {
   EvalStmtResult ESR = EvaluateStmt(Result, Info, Body);
   if (ESR != ESR_Thrown)
     return ESR;
-  // Propagation across calls is not supported yet.
+  // Check the caller's handlers while the throw site and call stack are
+  // still available for diagnostics. Only a fresh throw can cross the call.
+  const Expr *Operand = Result.Exception.Throw->getSubExpr();
+  if (Caller && Operand &&
+      Caller->ActiveTry->findHandler(Info.Ctx, Operand->getType())) {
+    // The callee's exception storage expires with its frame.
+    CallStackFrame *Frame = Info.CurrentCall;
+    APValue *Value =
+        Frame->getTemporary(Operand, Result.Exception.Object.getVersion());
+    Caller->Exception = {
+        Result.Exception.Throw,
+        Frame->Caller->createException(Operand, std::move(Value->getInt())),
+        /*FromCall=*/true};
+    return ESR_Thrown;
+  }
   Info.FFDiag(Result.Exception.Throw, diag::note_constexpr_uncaught_exception);
   return ESR_Failed;
 }
@@ -7452,7 +7525,8 @@ static bool HandleFunctionCall(SourceLocation CallLoc,
                                const LValue *ObjectArg, const Expr *E,
                                ArrayRef<const Expr *> Args, CallRef Call,
                                const Stmt *Body, EvalInfo &Info,
-                               APValue &Result, const LValue *ResultSlot) {
+                               APValue &Result, const LValue *ResultSlot,
+                               StmtResult *Caller = nullptr) {
   if (!Info.CheckCallLimit(CallLoc))
     return false;
 
@@ -7503,13 +7577,13 @@ static bool HandleFunctionCall(SourceLocation CallLoc,
   }
 
   StmtResult Ret = {Result, ResultSlot};
-  EvalStmtResult ESR = EvaluateFunctionBody(Ret, Info, Body);
+  EvalStmtResult ESR = EvaluateFunctionBody(Ret, Info, Body, Caller);
   if (ESR == ESR_Succeeded) {
     if (Callee->getReturnType()->isVoidType())
       return true;
     Info.FFDiag(Callee->getEndLoc(), diag::note_constexpr_no_return);
   }
-  return ESR == ESR_Returned;
+  return ESR == ESR_Returned || ESR == ESR_Thrown;
 }
 
 static bool HandleConstructorCall(const Expr *E, const LValue &This,
@@ -9205,7 +9279,7 @@ public:
   }
 
   bool handleCallExpr(const CallExpr *E, APValue &Result,
-                     const LValue *ResultSlot) {
+                      const LValue *ResultSlot, StmtResult *Caller = nullptr) {
     CallScopeRAII CallScope(Info);
 
     const Expr *Callee = E->getCallee()->IgnoreParens();
@@ -9409,7 +9483,7 @@ public:
 
     if (!CheckConstexprFunction(Info, Loc, FD, Definition, Body) ||
         !HandleFunctionCall(Loc, Definition, This, E, Args, Call, Body, Info,
-                            Result, ResultSlot))
+                            Result, ResultSlot, Caller))
       return false;
 
     if (!CovariantAdjustmentPath.empty() &&
@@ -22347,6 +22421,20 @@ static bool EvaluateVoid(const Expr *E, EvalInfo &Info) {
   assert(!E->isValueDependent());
   assert(E->isPRValue() && E->getType()->isVoidType());
   return VoidExprEvaluator(Info).Visit(E);
+}
+
+static bool EvaluateExprStmt(StmtResult &Result, EvalInfo &Info,
+                             const Expr *E) {
+  if (Result.ActiveTry && Info.getLangOpts().CPlusPlus26) {
+    const auto *Call = dyn_cast<CallExpr>(E->IgnoreParens());
+    if (Call && canPropagateIntegerException(Call)) {
+      APValue Scratch;
+      return VoidExprEvaluator(Info).handleCallExpr(Call, Scratch, nullptr,
+                                                    &Result) ||
+             Info.noteSideEffect();
+    }
+  }
+  return EvaluateIgnoredValue(Info, E);
 }
 
 //===----------------------------------------------------------------------===//

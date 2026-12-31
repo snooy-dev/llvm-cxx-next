@@ -150,7 +150,8 @@ public:
   CodePtr getRetPC() const { return RetPC; }
   /// Returns the return address of the opcode in the caller frame.
   CodePtr getRetOpPC() const {
-    // All the Call ops we have take a Function* and an unsigned.
+    // TryCall uses a pointer in place of the usual argument size.
+    static_assert(align(sizeof(void *)) == align(sizeof(unsigned)));
     if (RetPC)
       return RetPC - align(sizeof(void *)) - align(sizeof(unsigned));
     return RetPC;

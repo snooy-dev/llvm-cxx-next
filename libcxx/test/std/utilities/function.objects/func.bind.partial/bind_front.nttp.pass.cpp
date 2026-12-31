@@ -17,6 +17,7 @@
 
 #include <cassert>
 #include <concepts>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -130,6 +131,38 @@ constexpr void test_basic_bindings() {
 }
 
 constexpr void test_edge_cases() {
+  {
+    auto get    = [](std::allocator_arg_t, int& n) noexcept -> int& { return n; };
+    const int k = 17;
+    auto f      = std::bind_front<get>(std::allocator_arg_t{}, k);
+    auto g      = std::bind_front<get>(std::allocator_arg, 42);
+    static_assert(std::same_as<decltype(f), decltype(g)>);
+    static_assert(noexcept(f()));
+    static_assert(!std::invocable<const decltype(f)&>);
+    assert(f() == 17);
+    f() = 23;
+    assert(f() == 23);
+    assert(g() == 42);
+  }
+
+  { // A third argument can look like the source of an allocator-extended tuple conversion.
+    struct Convertible {
+      constexpr operator std::tuple<std::allocator_arg_t, int, Convertible>() const {
+        return {std::allocator_arg, 0, Convertible{}};
+      }
+    };
+    using Tuple = std::tuple<std::allocator_arg_t, int, Convertible>;
+    auto get    = [](std::allocator_arg_t, int n, const Tuple& t) { return n - std::get<1>(t); };
+    const int k = 17;
+    auto f      = std::bind_front<get>(std::allocator_arg_t{}, k, Tuple{std::allocator_arg, 11, Convertible{}});
+    assert(f() == 6);
+  }
+
+  { // LWG 3979
+    static_assert(!std::invocable<decltype(std::bind_front<42>())>);
+    static_assert(!std::invocable<decltype(std::bind_front<nullptr>(1))>);
+  }
+
   { // Make sure we don't treat std::reference_wrapper specially.
     auto sub = [](std::reference_wrapper<int> a, std::reference_wrapper<int> b) { return a.get() - b.get(); };
 
