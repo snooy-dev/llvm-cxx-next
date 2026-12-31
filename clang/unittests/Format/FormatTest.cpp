@@ -13434,6 +13434,8 @@ TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
                              "  A...[0] && n ? 2 : 3;\n"
                              "  A...[0] && n++;\n"
                              "  A...[0] & &n;\n"
+                             "  A...[0] & &n = 42;\n"
+                             "  A...[0] * (this->ready + 1);\n"
                              "  A...[0] && a[0] == 1;\n"
                              "  A...[0] & ((n + 1));\n"
                              "  A...[0] * a[0] + 1;\n"

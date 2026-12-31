@@ -1863,13 +1863,17 @@ private:
       break;
     }
 
-    // In A...[I] && n < 1, the comparison rules out a declarator. Wait until
-    // we can distinguish the comparison from a template-id in T...[I] *f<U>().
-    if (IsCpp && Prev && Prev->is(tok::identifier) && Tok->isNot(tok::equal) &&
+    // In A...[I] && a[0] < 1, the comparison rules out a declarator. Wait
+    // until we can distinguish it from a template-id in T...[I] *f<U>().
+    if (IsCpp && Tok->isNot(tok::equal) &&
         Tok->isOneOf(TT_BinaryOperator, TT_TrailingUnaryOperator,
                      tok::question)) {
+      while (Prev && Prev->is(tok::r_square) && Prev->MatchingParen)
+        Prev = Prev->MatchingParen->getPreviousNonComment();
+      if (!Prev || Prev->isNot(tok::identifier))
+        return true;
       auto *Op = Prev->getPreviousNonComment();
-      if (Op && Op->is(tok::l_paren))
+      while (Op && Op->is(tok::l_paren))
         Op = Op->getPreviousNonComment();
       if (Op && Op->endsSequence(TT_PointerOrReference, tok::r_square) &&
           !Op->isTypeFinalized() &&
@@ -2333,6 +2337,10 @@ private:
               break;
           }
           if (Previous->opensScope())
+            break;
+          // Reclassifying both '&' tokens as references would fuse them into
+          // '&&' in expressions such as A...[0] & &n = 42.
+          if (IsCpp && Previous->endsSequence(tok::amp, tok::amp))
             break;
           if (!Previous->isTypeFinalized() &&
               Previous->isOneOf(TT_BinaryOperator, TT_UnaryOperator) &&
@@ -3148,15 +3156,23 @@ private:
       return TT_BinaryOperator;
     }
 
+    const FormatToken *NextNonParen = NextToken;
+    while (NextNonParen && NextNonParen->is(tok::l_paren))
+      NextNonParen = NextNonParen->getNextNonComment();
+
     if (PrevToken->is(tok::r_square)) {
       if (!IsCpp || !PrevToken->closesPackIndex())
         return TT_BinaryOperator;
 
       // A pack index can denote a type or an expression. Rule out a
       // declarator before using the usual pointer and reference heuristics.
-      if (NextToken->Tok.isSimpleTypeSpecifier(LangOpts) ||
-          NextToken->isOneOf(tok::kw_const_cast, tok::kw_dynamic_cast,
-                             tok::kw_reinterpret_cast, tok::kw_static_cast) ||
+      if ((Tok.is(tok::amp) && NextToken->is(tok::amp)) ||
+          NextToken->Tok.isSimpleTypeSpecifier(LangOpts) ||
+          (NextNonParen &&
+           NextNonParen->isOneOf(TT_LambdaLSquare, TT_RequiresExpression,
+                                 tok::kw_this, tok::kw_const_cast,
+                                 tok::kw_dynamic_cast, tok::kw_reinterpret_cast,
+                                 tok::kw_static_cast)) ||
           NextToken->startsPackIndex() ||
           NextToken->startsSequence(tok::identifier, tok::period)) {
         return TT_BinaryOperator;
@@ -3173,9 +3189,6 @@ private:
       }
     }
 
-    const FormatToken *NextNonParen = NextToken;
-    while (NextNonParen && NextNonParen->is(tok::l_paren))
-      NextNonParen = NextNonParen->getNextNonComment();
     if (NextNonParen && (NextNonParen->Tok.isLiteral() ||
                          NextNonParen->isOneOf(tok::kw_true, tok::kw_false) ||
                          NextNonParen->isUnaryOperator())) {
