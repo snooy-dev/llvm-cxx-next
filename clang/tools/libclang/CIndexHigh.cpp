@@ -244,7 +244,12 @@ static bool findIdRefsInFile(CXTranslationUnit TU, CXCursor declCursor,
                               Visitor);
 
   if (const DeclContext *DC = Dcl->getParentFunctionOrMethod()) {
-    return clang_visitChildren(cxcursor::MakeCXCursor(cast<Decl>(DC), TU),
+    // The function template owns the template parameter list.
+    const Decl *Parent = cast<Decl>(DC);
+    if (Dcl->isTemplateParameter())
+      if (auto *Template = Parent->getDescribedTemplate())
+        Parent = Template;
+    return clang_visitChildren(cxcursor::MakeCXCursor(Parent, TU),
                                findFileIdRefVisit, &data);
   }
 
