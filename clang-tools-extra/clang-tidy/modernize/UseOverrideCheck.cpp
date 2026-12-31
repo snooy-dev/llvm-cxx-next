@@ -105,21 +105,22 @@ static ArrayRef<Token> consumeGroup(ArrayRef<Token> &Tokens,
   return {};
 }
 
-static bool hasSafeAttributeArgs(const MacroInfo &Macro, ArrayRef<Token> Args,
-                                 SourceLocation Loc, Preprocessor &PP) {
-  // In [[]] TYPE(X), substitution can change where the call to TYPE ends.
-  ArrayRef<Token> Body = Macro.tokens();
+namespace {
+struct MacroInvocation {
+  const MacroInfo &Macro;
+  ArrayRef<Token> Args;
+};
+} // namespace
+
+static bool hasSafeAttributeArgs(const MacroInvocation &Owner,
+                                 ArrayRef<Token> Args, SourceLocation Loc,
+                                 Preprocessor &PP) {
+  // A subscript in an inner call such as TYPE(flags[X]) can forward X.
   bool Forwards = false;
-  while (!Body.empty()) {
-    if (Body.front().is(tok::l_square)) {
-      if (consumeGroup(Body, tok::l_square, tok::r_square).empty())
-        return false;
-      continue;
-    }
-    const Token &Tok = Body.consume_front();
+  for (const Token &Tok : Args) {
     if (Tok.is(tok::hashhash))
       return false;
-    Forwards |= Macro.getParameterNum(Tok.getIdentifierInfo()) >= 0;
+    Forwards |= Owner.Macro.getParameterNum(Tok.getIdentifierInfo()) >= 0;
   }
   if (!Forwards)
     return true;
@@ -127,7 +128,7 @@ static bool hasSafeAttributeArgs(const MacroInfo &Macro, ArrayRef<Token> Args,
   // [cpp.subst] expands arguments before the inner call is parsed. Even a
   // replacement list with as many ')' as '(' can close that call early.
   llvm::SmallPtrSet<const MacroInfo *, 8> Seen;
-  SmallVector<ArrayRef<Token>, 8> Worklist = {Args};
+  SmallVector<ArrayRef<Token>, 8> Worklist = {Owner.Args};
   while (!Worklist.empty()) {
     unsigned Depth = 0;
     for (const Token &Tok : Worklist.pop_back_val()) {
@@ -158,7 +159,7 @@ static bool hasSafeAttributeArgs(const MacroInfo &Macro, ArrayRef<Token> Args,
 static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
                                      SourceLocation Loc, Preprocessor &PP,
                                      SmallVectorImpl<const MacroInfo *> &Active,
-                                     const MacroInfo *Owner = nullptr) {
+                                     const MacroInvocation *Owner = nullptr) {
   SourceLocation End = Loc;
   while (!Tokens.empty()) {
     if (Tokens.front().is(tok::l_square)) {
@@ -176,7 +177,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
 
     // [cpp.subst] and [cpp.concat] precede rescanning for macro names.
     const IdentifierInfo *II = Name.getIdentifierInfo();
-    if (Owner && (Owner->getParameterNum(II) >= 0 ||
+    if (Owner && (Owner->Macro.getParameterNum(II) >= 0 ||
                   (Tokens.size() > 1 && Tokens[1].is(tok::hashhash))))
       return {};
     const MacroInfo *MI = PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
@@ -200,24 +201,22 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
         return {};
       Body = MI->tokens();
     }
-    const MacroInfo *BodyOwner = MI;
-    ArrayRef<Token> MacroArgs;
+    MacroInvocation Call{*MI, {}};
+    const MacroInvocation *BodyOwner = &Call;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
       if (Active.size() != Depth &&
           (Body.empty() || Body.front().isNot(tok::l_square)))
         return {};
-      ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
-      if (Args.empty())
+      Call.Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
+      if (Call.Args.empty())
         return {};
-      MacroEnd = Args.back().getEndLoc();
+      MacroEnd = Call.Args.back().getEndLoc();
       if (MI->getNumParams() == 1 && Body.size() == 1 &&
           Body.front().is(tok::identifier) &&
           Body.front().getIdentifierInfo() == MI->params().front()) {
-        Body = Args.drop_front().drop_back();
+        Body = Call.Args.drop_front().drop_back();
         BodyOwner = Owner;
-      } else {
-        MacroArgs = Args;
       }
     }
     // [cpp.subst] expands arguments before rescanning the replacement list.
@@ -235,11 +234,11 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
         return {};
       break;
     }
-    if (AttrEnd != Loc) {
-      if (!MacroArgs.empty() && !hasSafeAttributeArgs(*MI, MacroArgs, Loc, PP))
-        return {};
+    if (Owner && !Call.Args.empty() &&
+        !hasSafeAttributeArgs(*Owner, Call.Args, Loc, PP))
+      return {};
+    if (AttrEnd != Loc)
       End = MacroEnd;
-    }
     Tokens = Rest;
   }
   return End;
