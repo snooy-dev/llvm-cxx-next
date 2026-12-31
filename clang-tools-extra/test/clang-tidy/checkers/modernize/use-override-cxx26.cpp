@@ -90,6 +90,13 @@ struct Derived : Base {
   // CHECK-FIXES: {{\[\[maybe_unused\]\]}} inline /*keep*/ void o() WRAP(clang::nonblocking) override = delete(WHY(virtual function));
 };
 
+constexpr bool flags[] = {true};
+constexpr int alignments[] = {16};
+#define INDEXED(X) TYPE_ATTR(clang::nonblocking((flags[X])))
+#define INDEX_PAYLOAD 0]))) __attribute__((aligned(alignments[0
+#define INDEX_ALIAS INDEX_PAYLOAD
+#define SECOND_INDEX(A, B, ...) TYPE_ATTR(clang::nonblocking((flags[B])))
+
 struct Nested : Base {
   virtual void f() ID(ID(ATTR)) = delete("reason");
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
@@ -102,9 +109,23 @@ struct Nested : Base {
   virtual void h() ID(ID(WRAP(NONBLOCKING))) = delete("balanced");
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: void h() ID(ID(WRAP(NONBLOCKING))) override = delete("balanced");
+
+  virtual void i() ID(ID(INDEXED(0))) = delete("indexed");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void i() ID(ID(INDEXED(0))) override = delete("indexed");
 };
 
 struct UneditableNested : Base {
+  virtual void f() ID(ID(INDEXED(INDEX_PAYLOAD))) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void f() ID(ID(INDEXED(INDEX_PAYLOAD))) = delete("reason");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void g() ID(ID(SECOND_INDEX(0, INDEX_ALIAS, ignored))) = delete("alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void g() ID(ID(SECOND_INDEX(0, INDEX_ALIAS, ignored))) = delete("alias");
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
   virtual void h() ID(ID(ATTR_AND_DELETE));
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: virtual void h() ID(ID(ATTR_AND_DELETE));
