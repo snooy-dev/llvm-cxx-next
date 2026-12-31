@@ -274,7 +274,7 @@ public:
 
   struct CallHandler {
     const InterpFrame *Caller;
-    const IntegerExceptionScope *TryBlocks;
+    const ExceptionScope *TryBlocks;
     CallHandler *Parent;
     unsigned Selector = 0;
   };

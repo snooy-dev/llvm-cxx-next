@@ -324,15 +324,18 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 ### C++ Language Changes
 - In C++26 mode, both constant evaluators now support a subset of
   [P3068R6](https://wg21.link/P3068R6). Standalone `throw` statements
-  can throw and rethrow built-in integers across multiple standalone
-  direct calls to potentially throwing `constexpr void` functions.
+  can throw and rethrow built-in integers, `float`, `double`, and
+  `long double` across multiple standalone direct calls to potentially
+  throwing `constexpr void` functions.
   Handlers can catch the same type by value or by lvalue reference, or
-  use `catch (...)`. Integer promotions do not apply to handler matching.
+  use `catch (...)`. Handler matching ignores top-level cv-qualifiers
+  and does not perform arithmetic conversions.
   A reference binds to the same exception object across rethrows, even
   when a handler calls a helper that executes `throw;`. Changes to a
   by-value parameter do not affect the exception object. Ordinary block
   cleanups run before handler entry, starting in the throwing function.
-  Indirect calls and constructor or destructor function-try-blocks
+  Other exception types, implicit exceptions, indirect calls,
+  and constructor or destructor function-try-blocks
   remain unsupported. Propagation excludes virtual and variadic
   functions, overloaded operators, and calls that require temporary
   destruction. The evaluators do not handle throws within

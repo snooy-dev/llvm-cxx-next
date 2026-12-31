@@ -2228,7 +2228,7 @@ bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
 }
 
 bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
-             const IntegerExceptionScope *TryBlocks) {
+             const ExceptionScope *TryBlocks) {
   InterpState::CallHandler Handler{S.Current, TryBlocks, S.ActiveCallHandler};
   llvm::SaveAndRestore Active(S.ActiveCallHandler, &Handler);
   if (!Call(S, OpPC, Func, 0))
@@ -2239,7 +2239,7 @@ bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
 }
 
 bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
-                        const IntegerExceptionScope *TryBlocks) {
+                        const ExceptionScope *TryBlocks) {
   if (!D && S.HandledExceptions.empty()) {
     S.FFDiag(S.Current->getSource(OpPC),
              diag::note_constexpr_no_active_exception)
@@ -2278,7 +2278,7 @@ bool PropagateException(InterpState &S, CodePtr OpPC, const Descriptor *D,
     Object->invokeCtor();
     new (&Object->getBlockDesc<LocalInlineDescriptor>())
         LocalInlineDescriptor();
-    INT_TYPE_SWITCH(D->getPrimType(), Object->deref<T>() = S.Stk.pop<T>());
+    TYPE_SWITCH(D->getPrimType(), Object->deref<T>() = S.Stk.pop<T>());
     Pointer(Object).initialize();
   } else {
     Object = S.HandledExceptions.back();

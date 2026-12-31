@@ -6917,7 +6917,7 @@ template <class Emitter> bool Compiler<Emitter>::visitStmt(const Stmt *S) {
     if (Ctx.getLangOpts().CPlusPlus26 && !InStmtExpr && CompilingFunction &&
         (CurrentTry || canPropagateFromFunction())) {
       const auto *Call = dyn_cast<CallExpr>(E->IgnoreParens());
-      if (Call && canPropagateIntegerException(Call)) {
+      if (Call && canPropagateException(Call)) {
         OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/true,
                                    /*NewInitializing=*/false,
                                    /*ToLValue=*/false);
@@ -7618,7 +7618,7 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
 }
 
 template <class Emitter> struct Compiler<Emitter>::TryScope {
-  const IntegerExceptionScope *Blocks;
+  const ExceptionScope *Blocks;
   VariableScope<Emitter> *OuterScope;
   TryScope *Parent;
   llvm::SmallMapVector<const CXXCatchStmt *, uint32_t, 2> Handlers;
@@ -7657,7 +7657,7 @@ bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
 
   const Descriptor *D = nullptr;
   if (const Expr *Operand = E->getSubExpr()) {
-    if (!canEvaluateIntegerThrow(Ctx.getLangOpts(), E))
+    if (!canEvaluateThrow(Ctx.getLangOpts(), E))
       return this->discard(E);
     if (!this->visit(Operand))
       return false;
@@ -7683,8 +7683,7 @@ bool Compiler<Emitter>::emitExceptionDispatch(const Expr *E) {
       if (const VarDecl *VD = Handler->getExceptionDecl()) {
         if (VD->isInvalidDecl())
           return false;
-        QualType Type = VD->getType().getNonReferenceType();
-        if (!Type->isBuiltinType() || !Type->isIntegerType())
+        if (!isSupportedExceptionType(VD->getType().getNonReferenceType()))
           continue;
       }
 
@@ -7728,8 +7727,8 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
        CompilingFunction->getBody() == S))
     return this->visitStmt(S->getTryBlock());
 
-  auto *Blocks = new (P)
-      IntegerExceptionScope{S, CurrentTry ? CurrentTry->Blocks : nullptr};
+  auto *Blocks =
+      new (P) ExceptionScope{S, CurrentTry ? CurrentTry->Blocks : nullptr};
   TryScope T{Blocks, VarScope, CurrentTry, {}};
   {
     llvm::SaveAndRestore ActiveTry(CurrentTry, &T);
