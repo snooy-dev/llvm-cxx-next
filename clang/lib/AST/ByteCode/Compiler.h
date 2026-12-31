@@ -162,7 +162,7 @@ public:
   bool VisitFixedPointBinOp(const BinaryOperator *E);
   bool VisitFixedPointUnaryOperator(const UnaryOperator *E);
   bool VisitCXXDefaultArgExpr(const CXXDefaultArgExpr *E);
-  bool VisitCallExpr(const CallExpr *E);
+  bool VisitCallExpr(const CallExpr *E, bool CanPropagate = false);
   bool VisitBuiltinCallExpr(const CallExpr *E, unsigned BuiltinID);
   bool VisitCXXDefaultInitExpr(const CXXDefaultInitExpr *E);
   bool VisitCXXBoolLiteralExpr(const CXXBoolLiteralExpr *E);
@@ -521,6 +521,9 @@ protected:
   struct CatchScope;
   CatchScope *CurrentCatch = nullptr;
   struct ExceptionObject;
+  bool emitCatch(const Expr *E, TryScope *T, const CXXCatchStmt *Handler,
+                 ExceptionObject Object);
+  bool emitCallWithHandlers(const CallExpr *E, const Function *Func);
   bool emitIntegerThrow(const CXXThrowExpr *E, ExceptionObject Object);
 
   /// In a destructor body: where a return jumps to, so the subobjects are

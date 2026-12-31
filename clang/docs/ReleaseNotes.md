@@ -330,10 +330,16 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
   to an enclosing handler in that function. Changes through a reference
   persist across a rethrow. Changes to a by-value parameter do not.
   Integer promotions do not apply to handler matching. Ordinary block
-  cleanups run before the handler. Propagation across calls and
-  constructor or destructor function-try-blocks remain unsupported.
-  The evaluators do not handle throws within larger expressions or
-  operands that require temporary destruction.
+  cleanups run before the handler.
+  A standalone direct call to a potentially throwing `constexpr void`
+  function can now propagate a fresh integer exception one frame to a
+  by-value handler or `catch (...)` in the caller. The callee's locals
+  are destroyed before the caller's try-block locals. Cross-call reference
+  binding and rethrows, indirect calls, and constructor or destructor
+  function-try-blocks remain unsupported. Propagation excludes virtual
+  and variadic functions, overloaded operators, and calls that require
+  temporary destruction. The evaluators do not handle throws within
+  larger expressions or operands that require temporary destruction.
   The `__cpp_constexpr_exceptions` macro remains undefined.
 
 - In C++26 mode, Clang now supports iterating expansion statements

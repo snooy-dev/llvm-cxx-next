@@ -82,3 +82,43 @@ int call_rethrow(int x) { return rethrow(x); }
 // CHECK: call void @__cxa_end_catch()
 // CHECK: call ptr @__cxa_begin_catch(
 // CHECK: call void @__cxa_end_catch()
+
+constexpr void raise_int(int x, int &state) {
+  Guard callee{state};
+  if (x)
+    throw x;
+}
+
+constexpr int catch_call(int x) {
+  int state = 0;
+  try {
+    Guard caller{state};
+    raise_int(x, state);
+    state += 10;
+  } catch (int n) {
+    return n + state;
+  }
+  return state;
+}
+static_assert(catch_call(0) == 12);
+static_assert(catch_call(40) == 42);
+int call_direct(int x) { return catch_call(x); }
+
+// CHECK-LABEL: define linkonce_odr {{.*}} @_Z10catch_calli(
+// CHECK: invoke void @_Z9raise_intiRi(
+// CHECK-NEXT: to label %{{.*}} unwind label %[[CALLER:[a-zA-Z0-9.]+]]
+// CHECK: [[CALLER]]:
+// CHECK: landingpad
+// CHECK: catch ptr @_ZTIi
+// CHECK: call void @_ZN5GuardD1Ev(
+// CHECK: call ptr @__cxa_begin_catch(
+// CHECK: call void @__cxa_end_catch()
+
+// CHECK-LABEL: define linkonce_odr {{.*}} @_Z9raise_intiRi(
+// CHECK: invoke void @__cxa_throw({{.*}}ptr @_ZTIi,
+// CHECK-NEXT: to label %{{.*}} unwind label %[[CALLEE:[a-zA-Z0-9.]+]]
+// CHECK: [[CALLEE]]:
+// CHECK: landingpad
+// CHECK: cleanup
+// CHECK: call void @_ZN5GuardD1Ev(
+// CHECK: resume

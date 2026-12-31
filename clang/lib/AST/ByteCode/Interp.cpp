@@ -26,6 +26,7 @@
 #include "clang/Basic/TargetInfo.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 using namespace clang::interp;
@@ -2224,6 +2225,34 @@ bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
 
   S.exitFrame();
   return Success;
+}
+
+bool TryCall(InterpState &S, CodePtr OpPC, const Function *Func,
+             const IntegerExceptionScope *TryBlocks) {
+  InterpState::CallHandler Handler{S.Current, TryBlocks};
+  llvm::SaveAndRestore Active(S.ActiveCallHandler, &Handler);
+  if (!Call(S, OpPC, Func, 0))
+    return false;
+
+  // A normal return has selector zero. On an exceptional return the
+  // integer is already on the stack, below the handler selector.
+  if (Handler.CatchAll)
+    S.Stk.discardSlow();
+  S.Stk.push<Integral<32, false>>(Integral<32, false>::from(Handler.Selector));
+  return true;
+}
+
+bool PropagateException(InterpState &S, CodePtr OpPC, const Expr *Operand) {
+  auto *Target = S.ActiveCallHandler;
+  if (!Target || Target->Caller != S.Current->getCaller())
+    return UncaughtException(S, OpPC);
+
+  const CXXCatchStmt *Handler = Target->TryBlocks->findHandler(
+      S.getASTContext(), Operand->getType(), &Target->Selector);
+  if (!Handler)
+    return UncaughtException(S, OpPC);
+  Target->CatchAll = !Handler->getExceptionDecl();
+  return true;
 }
 
 static bool getDynamicDecl(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
