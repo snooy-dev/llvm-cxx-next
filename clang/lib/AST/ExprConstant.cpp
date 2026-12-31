@@ -581,9 +581,9 @@ namespace {
 
     /// Handlers manage the exception object's lifetime separately from the
     /// cleanup stack so that it survives unwinding and rethrows.
-    APValue::LValueBase createException(const Expr *Operand, APSInt Value) {
+    APValue::LValueBase createException(const Expr *Operand, APValue Value) {
       unsigned Version = ++CurTempVersion;
-      Temporaries[{Operand, Version}] = APValue(std::move(Value));
+      Temporaries[{Operand, Version}] = std::move(Value);
       return {Operand, Index, Version};
     }
 
@@ -5890,13 +5890,13 @@ struct StmtResult {
   const LValue *Slot;
 
   /// A rethrow changes the propagation site but keeps the exception object.
-  struct ThrownInteger {
+  struct ThrownException {
     const CXXThrowExpr *Throw;
     APValue::LValueBase Object;
   };
-  ThrownInteger Exception = {};
+  ThrownException Exception = {};
 
-  const IntegerExceptionScope *ActiveTry = nullptr;
+  const ExceptionScope *ActiveTry = nullptr;
 };
 
 struct TempVersionRAII {
@@ -6071,15 +6071,20 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
   return true;
 }
 
-bool canEvaluateIntegerThrow(const LangOptions &LangOpts,
-                             const CXXThrowExpr *E) {
-  const Expr *Operand = E->getSubExpr();
-  return LangOpts.CPlusPlus26 && Operand && !Operand->isValueDependent() &&
-         Operand->getType()->isBuiltinType() &&
-         Operand->getType()->isIntegerType();
+bool isSupportedExceptionType(QualType Type) {
+  const auto *BT = Type->getAs<BuiltinType>();
+  return BT && (BT->isInteger() || BT->getKind() == BuiltinType::Float ||
+                BT->getKind() == BuiltinType::Double ||
+                BT->getKind() == BuiltinType::LongDouble);
 }
 
-bool canPropagateIntegerException(const CallExpr *E) {
+bool canEvaluateThrow(const LangOptions &LangOpts, const CXXThrowExpr *E) {
+  const Expr *Operand = E->getSubExpr();
+  return LangOpts.CPlusPlus26 && Operand && !Operand->isValueDependent() &&
+         isSupportedExceptionType(Operand->getType());
+}
+
+bool canPropagateException(const CallExpr *E) {
   if (E->containsErrors() || !E->getType()->isVoidType() ||
       !isa<DeclRefExpr, MemberExpr>(E->getCallee()->IgnoreParenImpCasts()))
     return false;
@@ -6098,9 +6103,9 @@ bool canPropagateIntegerException(const CallExpr *E) {
 
 // [except.handle] Match in source order, ignoring top-level cv-qualifiers.
 // A matching reference handler must not be skipped in favor of a later one.
-const CXXCatchStmt *
-IntegerExceptionScope::findHandler(const ASTContext &Ctx, QualType Type,
-                                   unsigned *Selector) const {
+const CXXCatchStmt *ExceptionScope::findHandler(const ASTContext &Ctx,
+                                                QualType Type,
+                                                unsigned *Selector) const {
   unsigned Index = 0;
   for (auto *Scope = this; Scope; Scope = Scope->Outer) {
     const CXXTryStmt *Block = Scope->Try;
@@ -6263,10 +6268,17 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
       Result.Exception = {Throw, Info.HandledException};
       return ESR_Thrown;
     }
-    if (canEvaluateIntegerThrow(Info.getLangOpts(), Throw)) {
+    if (canEvaluateThrow(Info.getLangOpts(), Throw)) {
       FullExpressionRAII Scope(Info);
-      APSInt Value;
-      if (!EvaluateInteger(Operand, Value, Info) || !Scope.destroy())
+      APValue Value;
+      if (!Evaluate(Value, Info, Operand))
+        return ESR_Failed;
+      // A pointer-to-integer cast can leave an APValue::LValue in Value.
+      if (!Value.isInt() && !Value.isFloat()) {
+        Info.FFDiag(Operand, diag::note_invalid_subexpr_in_const_expr);
+        return ESR_Failed;
+      }
+      if (!Scope.destroy())
         return ESR_Failed;
       // Keep the same object after the throwing frame has been unwound.
       Result.Exception = {
@@ -6687,7 +6699,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     const auto *Try = cast<CXXTryStmt>(S);
     EvalStmtResult ESR;
     {
-      const IntegerExceptionScope Block{Try, Result.ActiveTry};
+      const ExceptionScope Block{Try, Result.ActiveTry};
       llvm::SaveAndRestore Active(Result.ActiveTry, &Block);
       ESR = EvaluateStmt(Result, Info, Try->getTryBlock(), Case);
     }
@@ -6699,7 +6711,7 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
     // the handler binds a reference to const.
     QualType Type = Object.getType().getUnqualifiedType();
     const CXXCatchStmt *Handler =
-        IntegerExceptionScope{Try, nullptr}.findHandler(Info.Ctx, Type);
+        ExceptionScope{Try, nullptr}.findHandler(Info.Ctx, Type);
     if (!Handler)
       return ESR_Thrown;
 
@@ -22402,7 +22414,7 @@ static bool EvaluateExprStmt(StmtResult &Result, EvalInfo &Info,
                              const Expr *E) {
   if (Result.ActiveTry && Info.getLangOpts().CPlusPlus26) {
     const auto *Call = dyn_cast<CallExpr>(E->IgnoreParens());
-    if (Call && canPropagateIntegerException(Call)) {
+    if (Call && canPropagateException(Call)) {
       APValue Scratch;
       return VoidExprEvaluator(Info).handleCallExpr(Call, Scratch, nullptr,
                                                     &Result) ||

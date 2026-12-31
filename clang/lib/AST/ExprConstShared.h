@@ -38,9 +38,9 @@ class CXXTryStmt;
 class FunctionDecl;
 
 /// The active try-blocks at a standalone throw or call, innermost first.
-struct IntegerExceptionScope {
+struct ExceptionScope {
   const CXXTryStmt *Try;
-  const IntegerExceptionScope *Outer;
+  const ExceptionScope *Outer;
 
   const CXXCatchStmt *findHandler(const ASTContext &Ctx, QualType Type,
                                   unsigned *Selector = nullptr) const;
@@ -51,11 +51,12 @@ CharUnits GetAlignOfDynamicAlloc(const ASTContext &Ctx, QualType AllocType,
 } // namespace clang
 using namespace clang;
 
-bool canEvaluateIntegerThrow(const LangOptions &LangOpts,
-                             const CXXThrowExpr *E);
+bool isSupportedExceptionType(QualType Type);
 
-/// Whether a standalone call can propagate an integer exception in C++26.
-bool canPropagateIntegerException(const CallExpr *E);
+bool canEvaluateThrow(const LangOptions &LangOpts, const CXXThrowExpr *E);
+
+/// Whether a standalone call can propagate an exception in C++26.
+bool canPropagateException(const CallExpr *E);
 
 /// Values returned by __builtin_classify_type, chosen to match the values
 /// produced by GCC's builtin.
