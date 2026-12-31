@@ -1,4 +1,5 @@
 // RUN: %clang_cc1 -std=c++26 -triple x86_64-linux-gnu -emit-llvm -o - %s | FileCheck %s
+// RUN: %clang_cc1 -std=c++26 -triple x86_64-linux-gnu -fexperimental-new-constant-interpreter -emit-llvm -o - %s | FileCheck %s
 
 namespace std {
 using size_t = decltype(sizeof(0));
@@ -36,5 +37,23 @@ const u8 &f() {
 }
 
 // CHECK: @[[TMP:_ZZ1fvE1I]] = internal constant i8 0, align 1
+// CHECK: @[[LAST:_ZL1b]] = internal constant i8 1, align 1
 // CHECK-LABEL: define {{.*}} @_Z1fv(
 // CHECK: ret ptr @[[TMP]]
+
+void g() {
+  constexpr auto [i, j] = Range<2>();
+  static_assert(i == 0 && j == 1);
+}
+
+void test_constinit() {
+  static constinit const auto [i, j] = Range<2>();
+  static_assert(i == 0 && j == 1);
+}
+
+constexpr auto [a, b] = Range<2>();
+
+// CHECK-LABEL: define {{.*}} @_Z1hv(
+// CHECK: %[[V:.*]] = load i8, ptr @[[LAST]]
+// CHECK: ret i8 %[[V]]
+u8 h() { return b; }
