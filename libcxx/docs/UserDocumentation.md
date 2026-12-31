@@ -73,8 +73,12 @@ when `-fexperimental-library` is passed:
   vector. These overloads do not require a separate swap operation.
   Insufficient capacity throws `std::bad_alloc` without changing the vector.
   If element copy or move construction or assignment throws, the prefix
-  before `p` is preserved, but the size and suffix can change. Other
-  exceptions have no effects on the vector.
+  before `p` is preserved, but the size and suffix can change. For copyable
+  elements with potentially throwing by-value assignment arguments, middle
+  insertion can use stack space proportional to the suffix length to prepare
+  the arguments before changing any original value. A non-copyable element
+  whose by-value assignment consumes its source before argument construction
+  throws cannot yet be restored in general.
   The members `erase(position)` and `erase(first, last)` require a
   Cpp17MoveAssignable element type. They return a mutable iterator to the
   next surviving element or the new `end()`. An empty range leaves the

@@ -131,32 +131,40 @@ void test_capacity() {
   }
 }
 
+template <bool Copyable>
 struct ConstructorTemplate {
   static inline int left;
   int value;
 
   explicit ConstructorTemplate(int v) : value(v) {}
-  ConstructorTemplate(const ConstructorTemplate&) = default;
+  ConstructorTemplate(const ConstructorTemplate&)
+    requires Copyable
+  = default;
   template <class = void>
   ConstructorTemplate(ConstructorTemplate&& x) : value(std::exchange(x.value, -1)) {
     if (--left == 0)
       throw 42;
   }
-  ConstructorTemplate& operator=(const ConstructorTemplate&) = default;
+  ConstructorTemplate& operator=(const ConstructorTemplate&)
+    requires Copyable
+  = default;
   ConstructorTemplate& operator=(ConstructorTemplate&&)      = default;
 };
 
+template <bool Persistent = false>
 struct ThrowingArgument {
   static inline int left;
 
   static int argument() {
+    if (Persistent && left == 1)
+      throw 42;
     if (--left == 0)
       throw 42;
     return 0;
   }
 };
 
-struct DefaultArgument : ThrowingArgument {
+struct DefaultArgument : ThrowingArgument<> {
   int value;
 
   explicit DefaultArgument(int v) : value(v) {}
@@ -167,11 +175,12 @@ struct DefaultArgument : ThrowingArgument {
 };
 
 // The default argument can throw before the body of operator= is entered.
-struct ByValue : ThrowingArgument {
+template <bool Persistent>
+struct ByValue : ThrowingArgument<Persistent> {
   int value;
 
   explicit ByValue(int v) : value(v) {}
-  ByValue(const ByValue& x, int = argument()) noexcept : value(x.value) {}
+  ByValue(const ByValue& x, int = ThrowingArgument<Persistent>::argument()) noexcept : value(x.value) {}
   ByValue& operator=(ByValue x) noexcept {
     value = x.value;
     return *this;
@@ -222,9 +231,13 @@ void test_no_effects() {
 }
 
 int main(int, char**) {
-  test_no_effects<ConstructorTemplate>();
+  test_no_effects<ConstructorTemplate<true>>();
+  test_no_effects<ConstructorTemplate<false>>(3, 1, [](auto& v, auto p, auto&) { return v.emplace(p, 22); });
+  test_no_effects<ConstructorTemplate<false>>(3, 1, [](auto& v, auto p, auto& x) { return v.insert(p, std::move(x)); });
   test_no_effects<DefaultArgument>();
-  test_no_effects<ByValue>();
+  test_no_effects<ByValue<false>>();
+  // Once the argument throws, using another assignment to roll back also fails.
+  test_no_effects<ByValue<true>>();
 
   for (std::size_t pos = 0; pos <= 4; ++pos) {
     test_failures(pos, [](auto& v, auto p, auto&) { v.emplace(p, 7); });
