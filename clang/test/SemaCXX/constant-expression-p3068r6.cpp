@@ -370,6 +370,33 @@ static_assert(catch_call(42) == 42);
 // cxx23-note@-2 {{in call to 'catch_call(42)'}}
 
 #if __cplusplus > 202302L
+struct Emitter {
+  static constexpr void emit(int x) { throw x; }
+};
+
+constexpr int static_member_call(int i) {
+  Emitter a[2];
+  try {
+    a[i++].emit(i);
+  } catch (int n) {
+    return n;
+  }
+  return -1;
+}
+static_assert(static_member_call(0) == 1);
+
+constexpr int static_member_arrow() {
+  Emitter a[2];
+  Emitter *p = a;
+  try {
+    (p++->emit)(p - a);
+  } catch (int n) {
+    return p == a + 1 ? n : -1;
+  }
+  return -2;
+}
+static_assert(static_member_arrow() == 1);
+
 constexpr void raise_number(bool wide) noexcept(false) {
   if (wide)
     throw ~0ULL;
