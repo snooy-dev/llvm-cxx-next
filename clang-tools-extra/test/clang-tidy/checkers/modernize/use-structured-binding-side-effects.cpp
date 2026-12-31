@@ -2,6 +2,52 @@
 
 #include <tuple>
 
+int bump(int &value) { return ++value; }
+
+int firstCall() {
+  int _ = 0;
+  int x = bump(_);
+  int y = 0;
+  std::tie(x, y) = std::pair<int, int>{3, 4};
+  // CHECK-FIXES: int x = bump(_);
+  // CHECK-FIXES-NEXT: int y = 0;
+  // CHECK-FIXES-NEXT: std::tie(x, y) = std::pair<int, int>{3, 4};
+  return _;
+}
+
+void secondCall(int &value) {
+  int x = 0;
+  int y = 1 + bump(value);
+  std::tie(x, y) = std::pair<int, int>{3, 4};
+  // CHECK-FIXES: int x = 0;
+  // CHECK-FIXES-NEXT: int y = 1 + bump(value);
+  // CHECK-FIXES-NEXT: std::tie(x, y) = std::pair<int, int>{3, 4};
+}
+
+int calls;
+struct Counter {
+  int count;
+  Counter(int) : count(bump(calls)) {}
+};
+
+void memberInitializer() {
+  Counter x(1);
+  Counter y(2);
+  std::tie(x, y) = std::pair<Counter, Counter>{3, 4};
+  // CHECK-FIXES: Counter x(1);
+  // CHECK-FIXES-NEXT: Counter y(2);
+  // CHECK-FIXES-NEXT: std::tie(x, y) = std::pair<Counter, Counter>{3, 4};
+}
+
+int pure() {
+  int x = 0;
+  int y = 0;
+  std::tie(x, y) = std::pair<int, int>{3, 4};
+  // CHECK-MESSAGES: :[[@LINE-1]]:3: warning: use a structured binding to decompose a pair [modernize-use-structured-binding]
+  // CHECK-FIXES: auto [x, y] = std::pair<int, int>{3, 4};
+  return x + y;
+}
+
 void tie(int &events) {
   int _ = ++events;
   int value = ++events;

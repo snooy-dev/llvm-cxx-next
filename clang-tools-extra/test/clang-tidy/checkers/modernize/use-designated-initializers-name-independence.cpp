@@ -28,6 +28,36 @@ Unique plain{1, 2};
 // CHECK-FIXES: Unique plain{._=1, .value=2};
 #undef _
 
+struct Pair { int x, y; };
+struct Outer { Pair _; int z; };
+Outer prefix{1, 2, 3};
+// CHECK-FIXES: Outer prefix{1, 2, 3};
+struct Inner { Unique pair; int z; };
+Inner suffix{1, 2, 3};
+// CHECK-FIXES: Inner suffix{1, 2, 3};
+
+Outer braced{{.x=1, .y=2}, 3};
+// CHECK-MESSAGES: :[[@LINE-1]]:13: warning: use designated initializer list to initialize 'Outer' [modernize-use-designated-initializers]
+// CHECK-FIXES: Outer braced{._={.x=1, .y=2}, .z=3};
+
+Outer changed{1,
+#define _ 42
+              2, 3};
+#undef _
+// CHECK-FIXES: Outer changed{1,
+// CHECK-FIXES-NEXT: #define _ 42
+// CHECK-FIXES-NEXT: 2, 3};
+
+// Even an ordinary prefix can become a macro between two insertions.
+struct Ordinary { Pair item; int z; };
+Ordinary ordinary{1,
+#define item 42
+                  2, 3};
+#undef item
+// CHECK-FIXES: Ordinary ordinary{1,
+// CHECK-FIXES-NEXT: #define item 42
+// CHECK-FIXES-NEXT: 2, 3};
+
 struct Tail { int first, second, _, _; };
 Tail tail{1, 2};
 // CHECK-MESSAGES: :[[@LINE-1]]:10: warning: use designated initializer list to initialize 'Tail' [modernize-use-designated-initializers]
