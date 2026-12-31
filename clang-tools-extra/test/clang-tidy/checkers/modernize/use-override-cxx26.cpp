@@ -9,6 +9,15 @@
 #define UNUSED __attribute__((unused))
 #define ATTR [[clang::nonblocking]]
 #define TYPE_ATTR(X) [[X]]
+#define ALIAS TYPE_ATTR
+#define NESTED_ALIAS ALIAS
+#define WRAP(X) NESTED_ALIAS(X)
+#define PAYLOAD clang::nonblocking) = delete("why"
+#define V virtual
+#define WHY(X) #X
+#define DROP(X)
+#define ATTR_BODY(X) [[X]] = delete("combined")
+#define BODY_ALIAS ATTR_BODY
 #define ID(X) X
 #define COMBINED noexcept = delete("combined")
 #define ATTR_AND_DELETE ATTR = delete("combined attribute")
@@ -27,6 +36,9 @@ struct Base {
   virtual void j() = delete;
   virtual void k() = delete;
   virtual void l() = delete;
+  virtual void m() = delete;
+  virtual void n() = delete;
+  virtual void o() = delete;
 };
 
 struct Derived : Base {
@@ -57,9 +69,39 @@ struct Derived : Base {
   void l() PASS(ATTR) = delete("forwarded attribute");
   // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
   // CHECK-FIXES: void l() PASS(ATTR) override = delete("forwarded attribute");
+
+  virtual void m() ALIAS(clang::nonblocking) = delete("reason");
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: void m() ALIAS(clang::nonblocking) override = delete("reason");
+
+  void n()NESTED_ALIAS(clang::nonblocking(true))DELETED("nested alias");
+  // CHECK-MESSAGES: :[[@LINE-1]]:8: warning: annotate this function with 'override' or (rarely) 'final'
+  // CHECK-FIXES: void n()NESTED_ALIAS(clang::nonblocking(true)) override DELETED("nested alias");
+
+  [[maybe_unused]] inline virtual/*keep*/ void o() WRAP(clang::nonblocking) = delete(WHY(virtual function));
+  // CHECK-MESSAGES: :[[@LINE-1]]:48: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: {{\[\[maybe_unused\]\]}} inline /*keep*/ void o() WRAP(clang::nonblocking) override = delete(WHY(virtual function));
 };
 
-#undef TYPE_ATTR
+template <class T> using R = T;
+
+struct Prefixes : Base {
+  R<void> virtual f() = delete;
+  // CHECK-MESSAGES: :[[@LINE-1]]:19: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: R<void> f() override = delete;
+
+  decltype(void()) virtual g() = delete("why");
+  // CHECK-MESSAGES: :[[@LINE-1]]:28: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: decltype(void()) g() override = delete("why");
+
+  __attribute__((unused)) virtual void h() = delete;
+  // CHECK-MESSAGES: :[[@LINE-1]]:40: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: __attribute__((unused)) void h() override = delete;
+
+  R<void> DROP(virtual) virtual i() = delete(WHY(virtual));
+  // CHECK-MESSAGES: :[[@LINE-1]]:33: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: R<void> DROP(virtual) i() override = delete(WHY(virtual));
+};
 
 struct Uneditable : Base {
   virtual void f() COMBINED;
@@ -86,4 +128,31 @@ struct Uneditable : Base {
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
   // CHECK-FIXES: virtual void j() JOIN(_ATTR) = delete("pasted");
   // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void k() BODY_ALIAS(clang::nonblocking);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void k() BODY_ALIAS(clang::nonblocking);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  V void l() = delete(WHY(virtual function));
+  // CHECK-MESSAGES: :[[@LINE-1]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: V void l() = delete(WHY(virtual function));
+  // SECOND: :[[@LINE-3]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  V void m() = delete(WHY(virtual));
+  // CHECK-MESSAGES: :[[@LINE-1]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: V void m() = delete(WHY(virtual));
+  // SECOND: :[[@LINE-3]]:10: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  virtual void n() WRAP(PAYLOAD);
+  // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: virtual void n() WRAP(PAYLOAD);
+  // SECOND: :[[@LINE-3]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+
+  V DROP(virtual) void o() = delete;
+  // CHECK-MESSAGES: :[[@LINE-1]]:24: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: V DROP(virtual) void o() = delete;
+  // SECOND: :[[@LINE-3]]:24: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
 };
+
+#undef TYPE_ATTR

@@ -137,9 +137,25 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
       return {};
     ArrayRef<Token> Rest = Tokens.drop_front();
     ArrayRef<Token> Body = MI->tokens();
+    const size_t Depth = Active.size();
+    // [cpp.rescan] can pair an object-like macro's replacement name with
+    // the argument list following the alias.
+    while (MI->isObjectLike() && Body.size() == 1 &&
+           Body.front().is(tok::identifier) && !Rest.empty() &&
+           Rest.front().is(tok::l_paren)) {
+      Active.push_back(MI);
+      MI = PP.getMacroDefinitionAtLoc(Body.front().getIdentifierInfo(), Loc)
+               .getMacroInfo();
+      if (!MI || MI->isBuiltinMacro() || llvm::is_contained(Active, MI))
+        return {};
+      Body = MI->tokens();
+    }
     const MacroInfo *BodyOwner = MI;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
+      if (Active.size() != Depth &&
+          (Body.empty() || Body.front().isNot(tok::l_square)))
+        return {};
       ArrayRef<Token> Args = consumeGroup(Rest, tok::l_paren, tok::r_paren);
       if (Args.empty())
         return {};
@@ -153,7 +169,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
     }
     Active.push_back(MI);
     SourceLocation AttrEnd = skipAttributes(Body, Loc, PP, Active, BodyOwner);
-    Active.pop_back();
+    Active.truncate(Depth);
     if (AttrEnd.isInvalid())
       return {};
     if (!Body.empty()) {
@@ -232,6 +248,43 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
   // store the location of 'virtual' in each FunctionDecl.
   const SmallVector<Token, 16> Tokens = parseTokens(FileRange, *PP);
 
+  const bool IsDeleted = Method->isDeletedAsWritten();
+  CharSourceRange VirtualRange;
+  if (HasVirtual) {
+    ArrayRef<Token> Specifiers = Tokens;
+    if (IsDeleted)
+      Specifiers = Specifiers.take_while([&](const Token &Tok) {
+        return Tok.isNot(tok::hash) &&
+               Tok.getLocation() != Method->getLocation();
+      });
+    while (!Specifiers.empty()) {
+      // 'virtual' can follow a type or an attribute. Skip their nested
+      // tokens and macro arguments, which can themselves spell 'virtual'.
+      const Token &Tok = Specifiers.front();
+      if (IsDeleted && Tok.isOneOf(tok::l_paren, tok::l_square)) {
+        const auto Close = Tok.is(tok::l_paren) ? tok::r_paren : tok::r_square;
+        if (consumeGroup(Specifiers, Tok.getKind(), Close).empty())
+          return;
+        continue;
+      }
+      Specifiers = Specifiers.drop_front();
+      if (Tok.isNot(tok::kw_virtual))
+        continue;
+      if (IsDeleted && PP->getMacroDefinitionAtLoc(Tok.getIdentifierInfo(),
+                                                   Tok.getLocation()))
+        break;
+      if (auto NextToken = utils::lexer::findNextTokenIncludingComments(
+              IsDeleted ? Tok.getLocation() : Tok.getEndLoc(), Sources,
+              getLangOpts())) {
+        VirtualRange = CharSourceRange::getCharRange(Tok.getLocation(),
+                                                     NextToken->getLocation());
+        break;
+      }
+    }
+    if (IsDeleted && VirtualRange.isInvalid())
+      return;
+  }
+
   // Add 'override' on inline declarations that don't already have it.
   if (!HasFinal && !HasOverride) {
     // If the override macro has been specified just ensure it exists,
@@ -243,15 +296,19 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
     SourceLocation InsertLoc = Lexer::getLocForEndOfToken(
         Method->getTypeSourceInfo()->getTypeLoc().getEndLoc(), 0, Sources,
         getLangOpts());
-    if (Method->isDeletedAsWritten() && InsertLoc.isValid()) {
+    if (IsDeleted) {
+      if (InsertLoc.isInvalid())
+        return;
       ArrayRef<Token> Suffix = ArrayRef(Tokens).drop_while([&](const Token &T) {
         return Sources.isBeforeInTranslationUnit(T.getLocation(), InsertLoc);
       });
       SmallVector<const MacroInfo *, 4> Active;
       InsertLoc = skipAttributes(Suffix, InsertLoc, *PP, Active);
+      // Argument expansion can close an inner attribute invocation early.
+      // The deleted body must still follow the attributes in the file.
+      if (InsertLoc.isInvalid() || Suffix.empty())
+        return;
     }
-    if (Method->isDeletedAsWritten() && InsertLoc.isInvalid())
-      return;
 
     std::string Insertion = (" " + OverrideSpelling).str();
     Token NextToken;
@@ -266,20 +323,8 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
     Diag << FixItHint::CreateRemoval(
         Method->getAttr<OverrideAttr>()->getLocation());
 
-  if (HasVirtual) {
-    for (const Token Tok : Tokens) {
-      if (Tok.is(tok::kw_virtual)) {
-        std::optional<Token> NextToken =
-            utils::lexer::findNextTokenIncludingComments(
-                Tok.getEndLoc(), Sources, getLangOpts());
-        if (NextToken.has_value()) {
-          Diag << FixItHint::CreateRemoval(CharSourceRange::getCharRange(
-              Tok.getLocation(), NextToken->getLocation()));
-          break;
-        }
-      }
-    }
-  }
+  if (VirtualRange.isValid())
+    Diag << FixItHint::CreateRemoval(VirtualRange);
 }
 
 } // namespace clang::tidy::modernize
