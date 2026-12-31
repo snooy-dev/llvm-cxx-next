@@ -9682,8 +9682,8 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
   // Collect lifetime-extended temporaries in case this ends up being a
   // destructuring or iterating expansion statement.
   //
-  // CWG 3140: Additionally, for iterating expansions statements, we need to
-  // apply lifetime extension to the initializer of the range.
+  // CWG 3140: For iterating expansions this depends on whether the range
+  // is a reference after substitution.
   ExprResult ExpansionInitializer;
   StmtResult Range;
   SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
@@ -9703,14 +9703,13 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
           getDerived().TransformExpr(S->getExpansionInitializer());
       if (ExpansionInitializer.isInvalid())
         return StmtError();
+      ExpansionInitializer =
+          SemaRef.MaybeCreateExprWithCleanups(ExpansionInitializer);
     } else if (S->isIterating()) {
       Range = TransformStmtInParentContext(S->getRangeVarStmt());
       if (Range.isInvalid())
         return StmtError();
     }
-
-    ExpansionInitializer =
-        SemaRef.MaybeCreateExprWithCleanups(ExpansionInitializer);
 
     LifetimeExtendTemps =
         SemaRef.currentEvaluationContext().ForRangeLifetimeExtendTemps;
@@ -9728,8 +9727,7 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
         S->getLParenLoc(), S->getColonLoc(), S->getRParenLoc());
   } else if (S->isIterating()) {
     StmtResult Begin = TransformStmtInParentContext(S->getBeginVarStmt());
-    StmtResult Iter = TransformStmtInParentContext(S->getIterVarStmt());
-    if (Begin.isInvalid() || Iter.isInvalid())
+    if (Begin.isInvalid())
       return StmtError();
 
     // The expansion variable is part of the pattern only and never ends
@@ -9743,7 +9741,7 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
     NewPattern = CXXExpansionStmtPattern::CreateIterating(
         SemaRef.Context, NewESD, Init, ExpansionVar.getAs<DeclStmt>(),
         Range.getAs<DeclStmt>(), Begin.getAs<DeclStmt>(),
-        Iter.getAs<DeclStmt>(), S->getLParenLoc(), S->getColonLoc(),
+        /*Iter=*/nullptr, S->getLParenLoc(), S->getColonLoc(),
         S->getRParenLoc());
 
     SemaRef.ApplyForRangeOrExpansionStatementLifetimeExtension(
@@ -9770,6 +9768,17 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
     // expansion statements never have a dependent size, we should never get
     // here.
     llvm_unreachable("destructuring pattern should never be instantiated");
+  }
+
+  // The initializer is deferred, so transforming the declaration alone
+  // would lose the type used for member lookup in the pattern.
+  if (NewPattern->isIterating()) {
+    QualType Type = S->getExpansionVariable()->getType();
+    if (Type->isDependentType())
+      SemaRef.ActOnDependentForRangeInitializer(
+          NewPattern->getExpansionVariable(), Sema::BFRK_Build);
+    else
+      NewPattern->getExpansionVariable()->setType(Type);
   }
 
   StmtResult Body = getDerived().TransformStmt(S->getBody());
@@ -16522,6 +16531,11 @@ TreeTransform<Derived>::TransformLambdaExpr(LambdaExpr *E) {
   CXXRecordDecl::LambdaDependencyKind DependencyKind =
       CXXRecordDecl::LDK_Unknown;
   DeclContext *DC = getSema().CurContext;
+  std::optional<EnterExpressionEvaluationContext> SaveExpansionContext;
+  if (auto *CXXExpansion = dyn_cast<CXXExpansionStmtDecl>(DC))
+    SaveExpansionContext.emplace(
+        SemaRef, SemaRef.parentEvaluationContext().Context, CXXExpansion);
+
   // A RequiresExprBodyDecl is not interesting for dependencies.
   // For the following case,
   //

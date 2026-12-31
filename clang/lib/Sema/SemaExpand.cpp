@@ -19,7 +19,9 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/Template.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
 
 using namespace clang;
@@ -44,7 +46,6 @@ struct IterableExpansionStmtData {
 
   DeclStmt *RangeDecl = nullptr;
   DeclStmt *BeginDecl = nullptr;
-  DeclStmt *IterDecl = nullptr;
   IsIterableResult TheState = IsIterableResult::NotIterable;
 
   bool isIterable() const { return TheState == IsIterableResult::Iterable; }
@@ -91,9 +92,7 @@ static bool HasDependentSize(const DeclContext *CurContext,
     return InitListContainsPack(GetEnumeratingInitList(Pattern));
 
   case CXXExpansionStmtPattern::ExpansionStmtKind::Iterating:
-    // Even if the size isn't technically dependent, delay expansion until
-    // we're no longer in a template since evaluating a lambda declared in
-    // a template doesn't work too well.
+    // Evaluate the distance only after substituting the range initializer.
     assert(CurContext->isExpansionStmt());
     return CurContext->getParent()->isDependentContext();
 
@@ -108,7 +107,7 @@ static bool HasDependentSize(const DeclContext *CurContext,
 }
 
 static IterableExpansionStmtData TryBuildIterableExpansionStmtInitializer(
-    Sema &S, Expr *ExpansionInitializer, Expr *Index, SourceLocation ColonLoc,
+    Sema &S, Expr *ExpansionInitializer, SourceLocation ColonLoc,
     bool VarIsConstexpr,
     ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps) {
   IterableExpansionStmtData Data;
@@ -143,7 +142,10 @@ static IterableExpansionStmtData TryBuildIterableExpansionStmtInitializer(
     OverloadCandidateSet Candidates(ColonLoc, OverloadCandidateSet::CSK_Normal);
     OverloadCandidateSet::iterator Best;
 
-    S.AddArgumentDependentLookupCandidates(Name, ColonLoc, ExpansionInitializer,
+    // [stmt.expand]p3: ADL uses the hypothetical named range, an lvalue
+    // even when the expansion-initializer is a prvalue.
+    OpaqueValueExpr Range(ColonLoc, Ty, VK_LValue);
+    S.AddArgumentDependentLookupCandidates(Name, ColonLoc, &Range,
                                            /*ExplicitTemplateArgs=*/nullptr,
                                            Candidates);
 
@@ -208,37 +210,13 @@ static IterableExpansionStmtData TryBuildIterableExpansionStmtInitializer(
   if (BeginStmt.isInvalid())
     return Data;
 
-  // TODO: Build 'constexpr auto iter = begin + decltype(begin - begin){i};'.
-  S.Diag(ColonLoc, diag::err_iterating_expansion_stmt_unsupported);
-  return Data;
-
-#if 0 // This will be used once we support iterating expansion statements.
-  // Store it in a variable.
-  // See also Sema::BuildCXXForRangeBeginEndVars().
-  const auto DepthStr = std::to_string(Scope->getDepth() / 2);
-  IdentifierInfo *Name =
-      S.PP.getIdentifierInfo(std::string("__iter") + DepthStr);
-  VarDecl *IterVar = S.BuildForRangeVarDecl(
-      ColonLoc, S.Context.getAutoDeductType(), Name, VarIsConstexpr);
-  S.AddInitializerToDecl(IterVar, BeginPlusI.get(), /*DirectInit=*/false);
-  if (IterVar->isInvalidDecl())
-    return Data;
-
-  StmtResult IterVarStmt =
-      S.ActOnDeclStmt(S.ConvertDeclToDeclGroup(IterVar), ColonLoc, ColonLoc);
-  if (IterVarStmt.isInvalid())
-    return Data;
-
-  // CWG 3149: Apply lifetime extension to iterating expansion statements.
   S.ApplyForRangeOrExpansionStatementLifetimeExtension(
       cast<VarDecl>(RangeVar->getSingleDecl()), LifetimeExtendTemps);
 
   Data.BeginDecl = BeginStmt.getAs<DeclStmt>();
   Data.RangeDecl = RangeVar;
-  Data.IterDecl = IterVarStmt.getAs<DeclStmt>();
   Data.TheState = IterableExpansionStmtData::IsIterableResult::Iterable;
   return Data;
-#endif
 }
 
 static StmtResult BuildDestructuringDecompositionDecl(
@@ -316,11 +294,128 @@ ExprResult Sema::ActOnCXXExpansionInitList(MultiExprArg SubExprs,
                                     /*IsExplicit=*/true);
 }
 
+static ExprResult
+BuildExpansionIteratorInit(Sema &S, CXXExpansionStmtPattern *Expansion) {
+  SourceLocation ColonLoc = Expansion->getColonLoc();
+  Scope *Scope = S.getCurScope();
+  VarDecl *Begin = Expansion->getBeginVar();
+  Expr *Index = BuildIndexDRE(S, Expansion->getDecl());
+  // [stmt.expand]p5.2: Build 'begin + decltype(begin - begin){i}'.
+  auto BeginRef = [&] {
+    return S.BuildDeclRefExpr(Begin, Begin->getType(), VK_LValue, ColonLoc);
+  };
+  QualType DifferenceType;
+  {
+    EnterExpressionEvaluationContext Unevaluated(
+        S, Sema::ExpressionEvaluationContext::Unevaluated, nullptr,
+        Sema::ExpressionEvaluationContextRecord::EK_Decltype);
+    ExprResult Diff =
+        S.BuildBinOp(Scope, ColonLoc, BO_Sub, BeginRef(), BeginRef());
+    if (Diff.isInvalid()) {
+      S.Diag(ColonLoc, diag::note_expansion_stmt_difference_type)
+          << Begin->getType();
+      return ExprError();
+    }
+    Diff = S.ActOnDecltypeExpression(Diff.get());
+    if (Diff.isInvalid())
+      return ExprError();
+    DifferenceType = S.BuildDecltypeType(Diff.get());
+  }
+
+  Expr *IndexList =
+      S.BuildInitList(ColonLoc, Index, ColonLoc, /*IsExplicit=*/true).get();
+  ExprResult Offset = S.BuildCXXTypeConstructExpr(
+      S.Context.getTrivialTypeSourceInfo(DifferenceType, ColonLoc), ColonLoc,
+      IndexList, ColonLoc, /*ListInitialization=*/true);
+  if (Offset.isInvalid())
+    return ExprError();
+
+  return S.BuildBinOp(Scope, ColonLoc, BO_Add, BeginRef(), Offset.get());
+}
+
+// [temp.dep.expr] A non-type-dependent iterating initializer lets the body
+// look up members of the element type before any block is instantiated.
+// [stmt.expand]p5.2 requires the actual iterator operations only for a
+// nonempty expansion, so a failed deduction here is not a diagnostic.
+static bool TryDeduceExpansionVariableType(Sema &S,
+                                           CXXExpansionStmtPattern *Expansion,
+                                           bool AllowReturnTypeDeduction) {
+  VarDecl *Var = Expansion->getExpansionVariable();
+
+  Sema::TentativeAnalysisScope Tentative(S);
+  S.getSFINAEContext()->AllowReturnTypeDeduction = AllowReturnTypeDeduction;
+  EnterExpressionEvaluationContext Unevaluated(
+      S, Sema::ExpressionEvaluationContext::Unevaluated);
+  SourceLocation Loc = Expansion->getColonLoc();
+  QualType IterTy = Expansion->getBeginVar()->getType();
+  if (!IterTy->isPointerType()) {
+    // An overloaded + can return a different iterator type.
+    ExprResult Init = BuildExpansionIteratorInit(S, Expansion);
+    if (Init.isInvalid())
+      return false;
+    IterTy = S.Context.getSignatureParameterType(Init.get()->getType());
+    if (Var->isConstexpr())
+      IterTy = IterTy.withConst();
+  }
+  OpaqueValueExpr Iter(Loc, IterTy, VK_LValue);
+  ExprResult Element = S.BuildUnaryOp(S.getCurScope(), Loc, UO_Deref, &Iter);
+  if (Element.isInvalid())
+    return false;
+
+  sema::TemplateDeductionInfo Info(Loc);
+  QualType Type;
+  if (S.DeduceAutoType(Var->getTypeSourceInfo()->getTypeLoc(), Element.get(),
+                       Type, Info, /*DependentDeduction=*/false,
+                       /*IgnoreConstraints=*/true) !=
+      TemplateDeductionResult::Success)
+    return false;
+  Var->setType(Type);
+  return true;
+}
+
+// [temp.dep.expr], [dcl.spec.auto]: An operand or capture can need the element
+// type even when the distance is unknown or zero. Only now instantiate
+// operators whose return types could not be determined from their declarations.
+bool Sema::ResolveExpansionVariableType(VarDecl *Var) {
+  auto *ESD = dyn_cast<CXXExpansionStmtDecl>(Var->getDeclContext());
+  auto *Pattern = ESD ? ESD->getExpansionPattern() : nullptr;
+  if (!Pattern || !Pattern->isIterating() ||
+      Pattern->getExpansionVariable() != Var ||
+      !Var->getType()->getContainedAutoType())
+    return false;
+
+  // Another operand of the same expression may already have deduced the type.
+  return !Var->getType()->isDependentType() ||
+         TryDeduceExpansionVariableType(*this, Pattern,
+                                        /*AllowReturnTypeDeduction=*/true);
+}
+
+ExprResult Sema::ResolveExpansionVariable(Expr *Base) {
+  if (auto *Paren = dyn_cast<ParenExpr>(Base)) {
+    ExprResult Sub = ResolveExpansionVariable(Paren->getSubExpr());
+    if (Sub.isInvalid())
+      return ExprError();
+    if (Sub.get() == Paren->getSubExpr())
+      return Base;
+    return ActOnParenExpr(Paren->getLParen(), Paren->getRParen(), Sub.get());
+  }
+
+  auto *Ref = dyn_cast<DeclRefExpr>(Base);
+  if (!Ref)
+    return Base;
+  auto *Var = cast<VarDecl>(Ref->getDecl());
+  if (!ResolveExpansionVariableType(Var))
+    return Base;
+
+  return BuildDeclarationNameExpr(CXXScopeSpec(), Ref->getNameInfo(), Var);
+}
+
 StmtResult Sema::ActOnCXXExpansionStmtPattern(
     CXXExpansionStmtDecl *ESD, Stmt *Init, Stmt *ExpansionVarStmt,
     Expr *ExpansionInitializer, SourceLocation LParenLoc,
     SourceLocation ColonLoc, SourceLocation RParenLoc,
-    ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps) {
+    ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps,
+    std::optional<uint64_t> &ExpansionSize) {
   if (!ExpansionInitializer || ExpansionInitializer->containsErrors() ||
       !ExpansionVarStmt)
     return StmtError();
@@ -349,7 +444,8 @@ StmtResult Sema::ActOnCXXExpansionStmtPattern(
                                                    ColonLoc, RParenLoc);
   }
 
-  if (ExpansionInitializer->hasPlaceholderType()) {
+  if (ExpansionInitializer->hasPlaceholderType() ||
+      isUnresolvedExpansionVariable(ExpansionInitializer)) {
     ExprResult R = CheckPlaceholderExpr(ExpansionInitializer);
     if (R.isInvalid())
       return StmtError();
@@ -359,9 +455,31 @@ StmtResult Sema::ActOnCXXExpansionStmtPattern(
   if (DiagnoseUnexpandedParameterPack(ExpansionInitializer))
     return StmtError();
 
-  return BuildNonEnumeratingCXXExpansionStmtPattern(
+  StmtResult Result = BuildNonEnumeratingCXXExpansionStmtPattern(
       ESD, Init, DS, ExpansionInitializer, LParenLoc, ColonLoc, RParenLoc,
       LifetimeExtendTemps);
+  if (Result.isInvalid())
+    return StmtError();
+  auto *Pattern = Result.getAs<CXXExpansionStmtPattern>();
+  if (!Pattern->isIterating() ||
+      !ExpansionVar->getType()->getContainedAutoType())
+    return Result;
+
+  // Avoid instantiating an operator body for a possibly empty range unless
+  // an operand needs the type. Pointer elements need no such lookup.
+  if (!Pattern->getBeginVar()->getType()->isPointerType() &&
+      !ExpansionInitializer->isValueDependent()) {
+    ContextRAII Ctx(*this, CurContext->getParent(), /*NewThis=*/false);
+    ExpansionSize = ComputeExpansionSize(Pattern);
+    if (!ExpansionSize) {
+      ActOnInitializerError(ExpansionVar);
+      return StmtError();
+    }
+  }
+  bool KnownNonempty = ExpansionSize.value_or(0) != 0;
+  if (!TryDeduceExpansionVariableType(*this, Pattern, KnownNonempty))
+    ActOnDependentForRangeInitializer(ExpansionVar, BFRK_Build);
+  return Result;
 }
 
 StmtResult Sema::BuildCXXEnumeratingExpansionStmtPattern(
@@ -405,9 +523,8 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
   }
 
   // Otherwise, if it can be an iterating expansion statement, it is one.
-  DeclRefExpr *Index = BuildIndexDRE(*this, ESD);
   IterableExpansionStmtData Data = TryBuildIterableExpansionStmtInitializer(
-      *this, ExpansionInitializer, Index, ColonLoc, ExpansionVar->isConstexpr(),
+      *this, ExpansionInitializer, ColonLoc, ExpansionVar->isConstexpr(),
       LifetimeExtendTemps);
   if (Data.hasError()) {
     ActOnInitializerError(ExpansionVar);
@@ -415,25 +532,9 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
   }
 
   if (Data.isIterable()) {
-    // Build '*iter'.
-    auto *IterVar = cast<VarDecl>(Data.IterDecl->getSingleDecl());
-    DeclRefExpr *IterDRE = BuildDeclRefExpr(
-        IterVar, IterVar->getType().getNonReferenceType(), VK_LValue, ColonLoc);
-    ExprResult Deref =
-        ActOnUnaryOp(getCurScope(), ColonLoc, tok::star, IterDRE);
-    if (Deref.isInvalid()) {
-      ActOnInitializerError(ExpansionVar);
-      return StmtError();
-    }
-
-    Deref = MaybeCreateExprWithCleanups(Deref.get());
-
-    if (FinalizeExpansionVar(*this, ExpansionVar, Deref.get()))
-      return StmtError();
-
     return CXXExpansionStmtPattern::CreateIterating(
         Context, ESD, Init, ExpansionVarStmt, Data.RangeDecl, Data.BeginDecl,
-        Data.IterDecl, LParenLoc, ColonLoc, RParenLoc);
+        /*Iter=*/nullptr, LParenLoc, ColonLoc, RParenLoc);
   }
 
   // If not, try destructuring.
@@ -484,7 +585,7 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
   ExprResult Select = BuildCXXExpansionSelectExpr(
       new (Context) InitListExpr(Context, ColonLoc, Bindings, ColonLoc,
                                  /*IsExplicit=*/false),
-      Index);
+      BuildIndexDRE(*this, ESD));
 
   if (Select.isInvalid()) {
     ActOnInitializerError(ExpansionVar);
@@ -498,7 +599,37 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
       Context, ESD, Init, ExpansionVarStmt, DS, LParenLoc, ColonLoc, RParenLoc);
 }
 
-StmtResult Sema::FinishCXXExpansionStmt(Stmt *Exp, Stmt *Body) {
+// [stmt.expand]p5.2 places the iterator arithmetic inside each instantiated
+// block. Build the pattern only after the distance is known to be positive.
+static StmtResult BuildExpansionIterator(Sema &S,
+                                         CXXExpansionStmtPattern *Expansion) {
+  SourceLocation ColonLoc = Expansion->getColonLoc();
+  bool VarIsConstexpr = Expansion->getExpansionVariable()->isConstexpr();
+  EnterExpressionEvaluationContext ExprEvalCtx(
+      S, VarIsConstexpr
+             ? Sema::ExpressionEvaluationContext::ImmediateFunctionContext
+             : Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  VarDecl *Begin = Expansion->getBeginVar();
+  ExprResult BeginPlusI = BuildExpansionIteratorInit(S, Expansion);
+  if (BeginPlusI.isInvalid())
+    return StmtError();
+
+  // The parser has already left the loop scope. Reuse the depth suffix
+  // assigned by BuildCXXForRangeBeginEndVars, including during substitution.
+  StringRef Depth = Begin->getName().drop_front(StringRef("__begin").size());
+  IdentifierInfo *Name = S.PP.getIdentifierInfo(("__iter" + Depth).str());
+  VarDecl *IterVar = S.BuildForRangeVarDecl(
+      ColonLoc, S.Context.getAutoDeductType(), Name, VarIsConstexpr);
+  S.AddInitializerToDecl(IterVar, BeginPlusI.get(), /*DirectInit=*/false);
+  if (IterVar->isInvalidDecl())
+    return StmtError();
+
+  return S.ActOnDeclStmt(S.ConvertDeclToDeclGroup(IterVar), ColonLoc, ColonLoc);
+}
+
+StmtResult
+Sema::FinishCXXExpansionStmt(Stmt *Exp, Stmt *Body,
+                             std::optional<uint64_t> NumInstantiations) {
   if (!Exp || !Body)
     return StmtError();
 
@@ -516,7 +647,8 @@ StmtResult Sema::FinishCXXExpansionStmt(Stmt *Exp, Stmt *Body) {
                        /*NewThis=*/false);
 
   // This can fail if this is an iterating expansion statement.
-  std::optional<uint64_t> NumInstantiations = ComputeExpansionSize(Expansion);
+  if (!NumInstantiations)
+    NumInstantiations = ComputeExpansionSize(Expansion);
   if (!NumInstantiations)
     return StmtError();
 
@@ -540,20 +672,42 @@ StmtResult Sema::FinishCXXExpansionStmt(Stmt *Exp, Stmt *Body) {
                           true);
   }
 
-  // Return an empty statement if the range is empty.
+  bool ExtendLifetime =
+      Expansion->isDestructuring() ||
+      (Expansion->isIterating() &&
+       Expansion->getRangeVar()->getType()->isReferenceType());
+
+  // An empty expansion still executes its preamble.
   if (*NumInstantiations == 0) {
     Expansion->getDecl()->setInstantiations(
         CXXExpansionStmtInstantiation::Create(Context, Expansion->getDecl(),
                                               /*Instantiations=*/{}, Preamble,
-                                              Expansion->isDestructuring()));
+                                              ExtendLifetime));
     return Expansion;
   }
 
   // Create a compound statement binding the expansion variable and body,
   // as well as the 'iter' variable if this is an iterating expansion statement.
   SmallVector<Stmt *, 3> StmtsToInstantiate;
-  if (Expansion->isIterating())
-    StmtsToInstantiate.push_back(Expansion->getIterVarStmt());
+  if (Expansion->isIterating()) {
+    StmtResult Iter = BuildExpansionIterator(*this, Expansion);
+    if (Iter.isInvalid())
+      return StmtError();
+    Expansion->setIterVarStmt(Iter.getAs<DeclStmt>());
+    StmtsToInstantiate.push_back(Iter.get());
+
+    ContextRAII PatternContext(*this, Expansion->getDecl(), /*NewThis=*/false);
+    VarDecl *IterVar = Expansion->getIterVar();
+    SourceLocation Loc = Expansion->getColonLoc();
+    Expr *Ref = BuildDeclRefExpr(IterVar, IterVar->getType(), VK_LValue, Loc);
+    ExprResult Deref = ActOnUnaryOp(getCurScope(), Loc, tok::star, Ref);
+    VarDecl *Var = Expansion->getExpansionVariable();
+    // Perform normal deduction and constraint checking on the real initializer.
+    if (Var->getTypeSourceInfo()->getType()->getContainedAutoType())
+      Var->setType(Var->getTypeSourceInfo()->getType());
+    if (FinalizeExpansionVar(*this, Var, MaybeCreateExprWithCleanups(Deref)))
+      return StmtError();
+  }
   StmtsToInstantiate.push_back(Expansion->getExpansionVarStmt());
   StmtsToInstantiate.push_back(Body);
   Stmt *CombinedBody =
@@ -588,8 +742,7 @@ StmtResult Sema::FinishCXXExpansionStmt(Stmt *Exp, Stmt *Body) {
   }
 
   auto *InstantiationsStmt = CXXExpansionStmtInstantiation::Create(
-      Context, Expansion->getDecl(), Instantiations, Preamble,
-      Expansion->isDestructuring() || Expansion->isIterating());
+      Context, Expansion->getDecl(), Instantiations, Preamble, ExtendLifetime);
 
   Expansion->getDecl()->setInstantiations(InstantiationsStmt);
   return Expansion;
@@ -603,6 +756,82 @@ ExprResult Sema::BuildCXXExpansionSelectExpr(InitListExpr *Range, Expr *Idx) {
   // fail to evaluate it.
   uint64_t I = Idx->EvaluateKnownConstInt(Context).getZExtValue();
   return Range->getInit(I);
+}
+
+// Model the immediate invocation in [stmt.expand] with a function taking
+// 'range' by reference. Only the call is evaluated. Neither the function nor
+// its mutable iterators become part of the expansion's runtime preamble.
+static ExprResult BuildExpansionSizeCall(Sema &S, VarDecl *Range,
+                                         SourceLocation Loc) {
+  ASTContext &C = S.Context;
+  QualType SizeTy = C.getPointerDiffType();
+  QualType RangeTy = Range->getType().getNonReferenceType();
+  QualType RefTy = C.getLValueReferenceType(RangeTy);
+  QualType FnTy = C.getFunctionType(SizeTy, {RefTy}, {});
+  auto *Fn = FunctionDecl::Create(C, S.CurContext, Loc, Loc,
+                                  S.PP.getIdentifierInfo("__expansion_size"),
+                                  FnTy, nullptr, SC_None);
+  Fn->setImplicit();
+  Fn->setConstexprKind(ConstexprSpecKind::Consteval);
+  auto *Param = ParmVarDecl::Create(C, Fn, Loc, Loc, Range->getIdentifier(),
+                                    RefTy, nullptr, SC_None, nullptr);
+  Param->setImplicit();
+  Fn->setParams({Param});
+
+  {
+    Sema::ContextRAII Ctx(S, Fn, /*NewThis=*/false);
+    // Keep the size function's locals out of an enclosing lambda's captures.
+    S.PushFunctionScope();
+    Sema::FunctionScopeRAII FuncScopeCleanup(S);
+    Scope *Scope = S.getCurScope();
+    auto Info = S.BuildCXXForRangeBeginEndVars(
+        Scope, Param, Loc, /*CoawaitLoc=*/{}, /*LifetimeExtendTemps=*/{},
+        Sema::BFRK_Build, /*IsConstexpr=*/false);
+    if (!Info.isValid())
+      return ExprError();
+
+    auto Ref = [&](VarDecl *Var) {
+      return S.BuildDeclRefExpr(Var, Var->getType(), VK_LValue, Loc);
+    };
+    ExprResult Cond =
+        S.BuildBinOp(Scope, Loc, BO_NE, Ref(Info.BeginVar), Ref(Info.EndVar));
+    if (!Cond.isInvalid())
+      Cond = S.CheckBooleanCondition(Loc, Cond.get());
+    if (Cond.isInvalid())
+      return ExprError();
+    Cond = S.ActOnFinishFullExpr(Cond.get(), /*DiscardedValue=*/false);
+    ExprResult Inc = S.BuildUnaryOp(Scope, Loc, UO_PreInc, Ref(Info.BeginVar));
+    if (Inc.isInvalid() || Cond.isInvalid())
+      return ExprError();
+    Inc = S.ActOnFinishFullExpr(Inc.get(), /*DiscardedValue=*/true);
+    if (Inc.isInvalid())
+      return ExprError();
+
+    VarDecl *Result = S.BuildForRangeVarDecl(
+        Loc, SizeTy, S.PP.getIdentifierInfo("__result"), /*IsConstexpr=*/false);
+    Result->setInit(IntegerLiteral::Create(
+        C, llvm::APInt(C.getIntWidth(SizeTy), 0), SizeTy, Loc));
+    ExprResult Count = S.BuildUnaryOp(Scope, Loc, UO_PreInc, Ref(Result));
+    ExprResult Value = S.DefaultLvalueConversion(Ref(Result));
+    if (Count.isInvalid() || Value.isInvalid())
+      return ExprError();
+    auto Decl = [&](VarDecl *V) {
+      return new (C) DeclStmt(DeclGroupRef(V), Loc, Loc);
+    };
+    Stmt *Body[] = {Decl(Result), Decl(Info.BeginVar), Decl(Info.EndVar),
+                    new (C) ForStmt(C, nullptr, Cond.get(), nullptr, Inc.get(),
+                                    Count.get(), Loc, Loc, Loc),
+                    ReturnStmt::Create(C, Loc, Value.get(), nullptr)};
+    Fn->setBody(CompoundStmt::Create(C, Body, FPOptionsOverride(), Loc, Loc));
+  }
+
+  ExprResult Callee = S.DefaultFunctionArrayConversion(
+      S.BuildDeclRefExpr(Fn, FnTy, VK_LValue, Loc));
+  if (Callee.isInvalid())
+    return ExprError();
+  Expr *Args[] = {S.BuildDeclRefExpr(Range, RangeTy, VK_LValue, Loc)};
+  return CallExpr::Create(C, Callee.get(), Args, SizeTy, VK_PRValue, Loc,
+                          S.CurFPFeatureOverrides());
 }
 
 std::optional<uint64_t>
@@ -624,15 +853,17 @@ Sema::ComputeExpansionSize(CXXExpansionStmtPattern *Expansion) {
     EnterExpressionEvaluationContext ExprEvalCtx(
         *this, ExpressionEvaluationContext::ConstantEvaluated);
 
-    // TODO: Build the lambda and evaluate it.
-    Diag(Loc, diag::err_iterating_expansion_stmt_unsupported);
-    return std::nullopt;
+    ExprResult Call =
+        BuildExpansionSizeCall(*this, Expansion->getRangeVar(), Loc);
+    if (Call.isInvalid())
+      return std::nullopt;
 
-#if 0 // This will be used once we support iterating expansion statements.
     Expr::EvalResult ER;
     SmallVector<PartialDiagnosticAt, 4> Notes;
     ER.Diag = &Notes;
-    if (!Call.get()->EvaluateAsInt(ER, Context)) {
+    sema::EvalProxy Proxy(*this);
+    if (!Call.get()->EvaluateAsMandatedConstantExpr(ER, Context, Proxy) ||
+        !Notes.empty()) {
       Diag(Loc, diag::err_expansion_size_expr_not_ice);
       for (const auto &[Location, PDiag] : Notes)
         Diag(Location, PDiag);
@@ -642,8 +873,14 @@ Sema::ComputeExpansionSize(CXXExpansionStmtPattern *Expansion) {
     // It shouldn't be possible for this to be negative since we compute this
     // via the built-in '++' on a ptrdiff_t.
     assert(ER.Val.getInt().isNonNegative());
-    return ER.Val.getInt().getZExtValue();
-#endif
+    // CXXExpansionStmtInstantiation stores the count in a 20-bit field.
+    constexpr unsigned MaxSize = (1u << 20) - 1;
+    uint64_t Size = ER.Val.getInt().getZExtValue();
+    if (Size > MaxSize) {
+      Diag(Loc, diag::err_expansion_stmt_too_large) << Size << MaxSize;
+      return std::nullopt;
+    }
+    return Size;
   }
 
   assert(Expansion->isDestructuring());
