@@ -1,4 +1,4 @@
-// RUN: %clang_analyze_cc1 -std=c++26 -analyzer-checker=core,debug.ExprInspection -verify %s
+// RUN: %clang_analyze_cc1 -std=c++26 -Wunreachable-code-return -analyzer-checker=core,debug.ExprInspection -verify %s
 
 void clang_analyzer_eval(bool);
 void clang_analyzer_warnIfReached();
@@ -153,5 +153,19 @@ void noReturnDestructor() {
   template for (auto x : identity(Stop{1})) {
     clang_analyzer_warnIfReached(); // expected-warning {{REACHABLE}}
   }
+  clang_analyzer_warnIfReached();
+}
+
+// The return is executed even though an enclosing destructor never returns.
+int returnBeforeNoReturnDestructor(int &n, bool b) {
+  Stop stop{0};
+  template for (auto x : identity(b ? Guard{n} : Guard{n})) {
+    return 7;
+  }
+}
+
+void checkNoReturnCleanup(bool b) {
+  int n = 0;
+  returnBeforeNoReturnDestructor(n, b);
   clang_analyzer_warnIfReached();
 }
