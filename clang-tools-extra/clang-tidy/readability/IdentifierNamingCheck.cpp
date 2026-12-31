@@ -1415,8 +1415,7 @@ IdentifierNamingCheck::getFailureInfo(
 std::optional<RenamerClangTidyCheck::FailureInfo>
 IdentifierNamingCheck::getDeclFailureInfo(const NamedDecl *Decl,
                                           const SourceManager &SM) const {
-  // Implicit identifiers cannot be renamed.
-  if (Decl->isImplicit())
+  if (Decl->isImplicit() || utils::isNameIndependent(*Decl, getLangOpts()))
     return std::nullopt;
 
   const SourceLocation Loc = Decl->getLocation();

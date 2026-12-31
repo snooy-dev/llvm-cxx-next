@@ -30,14 +30,15 @@ public:
 private:
   // Checks if the loop variable is a const value and expensive to copy. If so
   // suggests it be converted to a const reference.
-  bool handleConstValueCopy(const VarDecl &LoopVar, ASTContext &Context);
+  bool handleConstValueCopy(const VarDecl &LoopVar, ASTContext &Context,
+                            bool CanFix);
 
   // Checks if the loop variable is a non-const value and whether only
   // const methods are invoked on it or whether it is only used as a const
   // reference argument. If so it suggests it be made a const reference.
   bool handleCopyIsOnlyConstReferenced(const VarDecl &LoopVar,
                                        const CXXForRangeStmt &ForRange,
-                                       ASTContext &Context);
+                                       ASTContext &Context, bool CanFix);
 
   const bool WarnOnAllAutoCopies;
   const std::vector<StringRef> AllowedTypes;

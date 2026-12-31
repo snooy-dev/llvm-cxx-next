@@ -482,17 +482,17 @@ void RenamerClangTidyCheck::addUsage(const NamedDecl *Decl,
     // Nothing to do if the usage wasn't accepted.
     return;
   }
-  if (!NewFailure) {
-    // FailureInfo has already been provided.
-    return;
-  }
-
-  // Update the stored failure with info regarding the FailureDecl.
   NamingCheckFailure &Failure = FailureIter->second;
-  Failure.Info = std::move(*MaybeFailure);
+  if (NewFailure)
+    Failure.Info = std::move(*MaybeFailure);
+
+  // The same macro argument can also declare several placeholders.
+  if (getLangOpts().CPlusPlus26 && FailureId.second == "_" &&
+      UsageRange.getBegin().isMacroID())
+    Failure.Info.Fixup.clear();
 
   // Don't overwrite the failure status if it was already set.
-  if (!Failure.shouldFix())
+  if (!NewFailure || !Failure.shouldFix())
     return;
   const IdentifierTable &Idents = FailureDecl->getASTContext().Idents;
   const auto CheckNewIdentifier = Idents.find(Failure.Info.Fixup);
@@ -575,11 +575,17 @@ getDiagnosticSuffix(const RenamerClangTidyCheck::ShouldFixStatus FixStatus,
 }
 
 void RenamerClangTidyCheck::onEndOfTranslationUnit() {
-  for (const auto &[Decl, Failure] : NamingCheckFailures) {
+  for (auto &[Decl, Failure] : NamingCheckFailures) {
     if (Failure.Info.KindName.empty())
       continue;
 
     if (Failure.shouldNotify()) {
+      // A declaration named '_' can make placeholder references ambiguous.
+      // A macro named '_' can replace unrelated placeholder declarations.
+      if (getLangOpts().CPlusPlus26 && Failure.Info.Fixup == "_" &&
+          Failure.shouldFix())
+        Failure.Info.Fixup.clear();
+
       auto DiagInfo = getDiagInfo(Decl, Failure);
       auto Diag = diag(Decl.first,
                        DiagInfo.Text + getDiagnosticSuffix(Failure.FixStatus,

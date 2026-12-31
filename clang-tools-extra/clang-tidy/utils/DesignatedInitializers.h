@@ -18,6 +18,10 @@
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/DenseMap.h"
 
+namespace clang {
+class Preprocessor;
+}
+
 namespace clang::tidy::utils {
 
 /// Get designators describing the elements of a (syntactic) init list.
@@ -39,8 +43,9 @@ namespace clang::tidy::utils {
 /// It also considers structs with fields of record types like
 /// `struct T { S s; };`. In this case, there would be designators of the
 /// form `.s.i` and `.s.j` in the returned map.
+/// If PP is supplied, omit designators that cannot be written in the source.
 llvm::DenseMap<SourceLocation, std::string>
-getUnwrittenDesignators(const InitListExpr *Syn);
+getUnwrittenDesignators(const InitListExpr *Syn, Preprocessor *PP = nullptr);
 
 } // namespace clang::tidy::utils
 

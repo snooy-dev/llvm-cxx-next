@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "ReservedIdentifierCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/OptionsUtils.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/Lex/Token.h"
@@ -181,9 +182,13 @@ ReservedIdentifierCheck::getDeclFailureInfo(const NamedDecl *Decl,
   if (Decl->isImplicit())
     return std::nullopt;
 
-  return getFailureInfoImpl(
+  auto Info = getFailureInfoImpl(
       Decl->getName(), isa<TranslationUnitDecl>(Decl->getDeclContext()),
       /*IsMacro = */ false, getLangOpts(), Invert, AllowedIdentifiers);
+  // Renaming repeated placeholders can introduce a redeclaration.
+  if (Info && utils::isNameIndependent(*Decl, getLangOpts()))
+    Info->Fixup.clear();
+  return Info;
 }
 
 std::optional<RenamerClangTidyCheck::FailureInfo>

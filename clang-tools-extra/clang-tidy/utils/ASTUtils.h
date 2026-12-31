@@ -40,6 +40,9 @@ bool rangeCanBeFixed(SourceRange Range, const SourceManager *SM);
 bool areStatementsIdentical(const Stmt *FirstStmt, const Stmt *SecondStmt,
                             const ASTContext &Context, bool Canonical = false);
 
+/// Returns whether D is a name-independent declaration in C++26 or later.
+bool isNameIndependent(const NamedDecl &D, const LangOptions &LangOpts);
+
 // Given a field of an anonymous record, find its corresponding
 // IndirectFieldDecl in the outermost possible scope.
 const IndirectFieldDecl *

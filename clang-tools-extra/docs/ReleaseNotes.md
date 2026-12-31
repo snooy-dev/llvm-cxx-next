@@ -287,6 +287,10 @@ infrastructure are described first, followed by tool-specific sections.
     - Fixed false negatives when a nested `if` checks the second operand
       of an outer `&&` condition, as in `if (x && y) { if (y) ... }`.
 
+- {doc}`bugprone-reserved-identifier
+  <clang-tidy/checks/bugprone/reserved-identifier>` keeps diagnostics but
+  withholds fixes that could create or rename C++26 placeholders.
+
 - Fixed a crash in {doc}`bugprone-std-namespace-modification
   <clang-tidy/checks/bugprone/std-namespace-modification>` when checking
   lambda closure types used as template arguments.
@@ -403,6 +407,11 @@ infrastructure are described first, followed by tool-specific sections.
   - Fixed a crash when a returned constructor call passes arguments through
     an ellipsis.
 
+- {doc}`modernize-use-designated-initializers
+  <clang-tidy/checks/modernize/use-designated-initializers>` avoids ambiguous
+  or nested C++26 `._` designators and checks for macro conflicts at each
+  insertion point.
+
 - Fixed a crash in {doc}`modernize-use-designated-initializers
   <clang-tidy/checks/modernize/use-designated-initializers>` when analyzing
   malformed code with nested classes and ambiguous initializer.
@@ -448,10 +457,22 @@ infrastructure are described first, followed by tool-specific sections.
 
   - Fixed incorrect fix-its for raw pointers to containers.
 
+- {doc}`modernize-use-structured-binding
+  <clang-tidy/checks/modernize/use-structured-binding>` preserves member
+  copies with nontrivial construction or destruction. It skips conversions
+  that could discard side effects in `std::tie` target initializers, remove
+  preprocessor directives or introduce macro expansions.
+
 - Improved {doc}`modernize-use-using
   <clang-tidy/checks/modernize/use-using>` check by preserving leading
   qualifiers, such as `const` in `typedef const int *P;`, which were dropped
   from the aliased type.
+
+- {doc}`performance-for-range-copy
+  <clang-tidy/checks/performance/for-range-copy>` preserves copies when the
+  loop variable or all its bindings are unreferenced C++26 placeholders.
+  For a mix of placeholders and ordinary bindings, it still warns about
+  copies but leaves the loop unchanged.
 
 - Improved {doc}`performance-inefficient-algorithm
   <clang-tidy/checks/performance/inefficient-algorithm>` check to no longer
@@ -503,6 +524,15 @@ infrastructure are described first, followed by tool-specific sections.
 - Improved {doc}`readability-function-cognitive-complexity
   <clang-tidy/checks/readability/function-cognitive-complexity>` check by fixing
   a crash when checking a function declared with the `alias` attribute.
+
+- {doc}`readability-identifier-length
+  <clang-tidy/checks/readability/identifier-length>` and
+  {doc}`readability-identifier-naming
+  <clang-tidy/checks/readability/identifier-naming>` skip name-independent
+  declarations in C++26 and later. Parameters, static and thread-local
+  variables, and members of anonymous unions still follow the configured rules.
+  The naming check also withholds fixes that would rename an identifier to
+  `_` in C++26 and later.
 
 - Improved {doc}`readability-identifier-naming
   <clang-tidy/checks/readability/identifier-naming>` check:

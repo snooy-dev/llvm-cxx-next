@@ -7,12 +7,14 @@
 //===----------------------------------------------------------------------===//
 
 #include "ForRangeCopyCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/FixItHintUtils.h"
 #include "../utils/Matchers.h"
 #include "../utils/OptionsUtils.h"
 #include "../utils/TypeTraits.h"
 #include "clang/Analysis/Analyses/ExprMutationAnalyzer.h"
 #include "clang/Basic/Diagnostic.h"
+#include "llvm/ADT/STLExtras.h"
 #include <optional>
 
 using namespace clang::ast_matchers;
@@ -64,14 +66,33 @@ void ForRangeCopyCheck::check(const MatchFinder::MatchResult &Result) {
   // Ignore code in macros since we can't place the fixes correctly.
   if (Var->getBeginLoc().isMacroID())
     return;
-  if (handleConstValueCopy(*Var, *Result.Context))
+
+  // A name-independent loop variable may be copied for its side effects.
+  // For mixed bindings, still diagnose the copy but don't remove it.
+  const auto IsPlaceholder = [this](const NamedDecl *D) {
+    return utils::isNameIndependent(*D, getLangOpts());
+  };
+  bool CanFix = true;
+  if (const auto *Decomp = dyn_cast<DecompositionDecl>(Var)) {
+    const auto Bindings = Decomp->bindings();
+    const size_t Placeholders = llvm::count_if(Bindings, IsPlaceholder);
+    if (Placeholders && Placeholders == Bindings.size() &&
+        llvm::none_of(Bindings,
+                      [](const BindingDecl *B) { return B->isReferenced(); }))
+      return;
+    CanFix = !Placeholders || Placeholders == Bindings.size();
+  } else if (IsPlaceholder(Var) && !Var->isReferenced()) {
+    return;
+  }
+
+  if (handleConstValueCopy(*Var, *Result.Context, CanFix))
     return;
   const auto *ForRange = Result.Nodes.getNodeAs<CXXForRangeStmt>("forRange");
-  handleCopyIsOnlyConstReferenced(*Var, *ForRange, *Result.Context);
+  handleCopyIsOnlyConstReferenced(*Var, *ForRange, *Result.Context, CanFix);
 }
 
 bool ForRangeCopyCheck::handleConstValueCopy(const VarDecl &LoopVar,
-                                             ASTContext &Context) {
+                                             ASTContext &Context, bool CanFix) {
   if (WarnOnAllAutoCopies) {
     // For aggressive check just test that loop variable has auto type.
     if (!isa<AutoType>(LoopVar.getType()))
@@ -86,8 +107,10 @@ bool ForRangeCopyCheck::handleConstValueCopy(const VarDecl &LoopVar,
   const auto Diagnostic =
       diag(LoopVar.getLocation(),
            "the loop variable's type is not a reference type; this creates a "
-           "copy in each iteration; consider making this a reference")
-      << utils::fixit::changeVarDeclToReference(LoopVar, Context);
+           "copy in each iteration; consider making this a reference");
+  if (!CanFix)
+    return true;
+  Diagnostic << utils::fixit::changeVarDeclToReference(LoopVar, Context);
   if (!LoopVar.getType().isConstQualified()) {
     if (std::optional<FixItHint> Fix = utils::fixit::addQualifierToVarDecl(
             LoopVar, Context, Qualifiers::Const))
@@ -107,7 +130,7 @@ static bool isReferenced(const VarDecl &LoopVar, const Stmt &Stmt,
 
 bool ForRangeCopyCheck::handleCopyIsOnlyConstReferenced(
     const VarDecl &LoopVar, const CXXForRangeStmt &ForRange,
-    ASTContext &Context) {
+    ASTContext &Context, bool CanFix) {
   std::optional<bool> Expensive =
       utils::type_traits::isExpensiveToCopy(LoopVar.getType(), Context);
   if (LoopVar.getType().isConstQualified() || !Expensive || !*Expensive)
@@ -126,6 +149,8 @@ bool ForRangeCopyCheck::handleCopyIsOnlyConstReferenced(
         LoopVar.getLocation(),
         "loop variable is copied but only used as const reference; consider "
         "making it a const reference");
+    if (!CanFix)
+      return true;
 
     if (std::optional<FixItHint> Fix = utils::fixit::addQualifierToVarDecl(
             LoopVar, Context, Qualifiers::Const))

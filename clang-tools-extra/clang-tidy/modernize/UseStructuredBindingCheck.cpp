@@ -7,8 +7,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "UseStructuredBindingCheck.h"
+#include "../utils/ASTUtils.h"
 #include "../utils/DeclRefExprUtils.h"
+#include "../utils/LexerUtils.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/Preprocessor.h"
+#include "llvm/ADT/STLExtras.h"
 
 using namespace clang::ast_matchers;
 
@@ -325,9 +329,43 @@ static std::optional<TransferType> getTransferType(const ASTContext &Ctx,
   return std::nullopt;
 }
 
+// HasSideEffects conservatively treats all non-trivial constructors as calls.
+// A std::tie target may just initialize its members from its arguments.
+static bool isSideEffectFreeConstruction(const Expr *Init,
+                                         const ASTContext &Context) {
+  const auto *Construction =
+      dyn_cast<CXXConstructExpr>(Init->IgnoreParenCasts());
+  if (!Construction)
+    return false;
+  const auto *Ctor = dyn_cast_or_null<CXXConstructorDecl>(
+      Construction->getConstructor()->getDefinition());
+  if (!Ctor || !Ctor->hasTrivialBody())
+    return false;
+  return llvm::none_of(
+             Construction->arguments(),
+             [&](const Expr *Arg) { return Arg->HasSideEffects(Context); }) &&
+         llvm::none_of(Ctor->inits(), [&](const CXXCtorInitializer *I) {
+           return I->getInit()->HasSideEffects(Context);
+         });
+}
+
 void UseStructuredBindingCheck::check(const MatchFinder::MatchResult &Result) {
   const auto *FirstVar = Result.Nodes.getNodeAs<VarDecl>(FirstVarDeclName);
   const auto *SecondVar = Result.Nodes.getNodeAs<VarDecl>(SecondVarDeclName);
+  const auto *Tie =
+      Result.Nodes.getNodeAs<CXXOperatorCallExpr>(StdTieAssignStmtName);
+
+  for (const VarDecl *Var : {FirstVar, SecondVar}) {
+    // Replacing std::tie also removes assignments to the placeholders.
+    if (Tie && utils::isNameIndependent(*Var, getLangOpts()))
+      return;
+    if (Var->needsDestruction(*Result.Context))
+      return;
+    const Expr *Init = Var->getInit();
+    if (Init && Init->HasSideEffects(*Result.Context) &&
+        !(Tie && isSideEffectFreeConstruction(Init, *Result.Context)))
+      return;
+  }
 
   const auto *BeginDS = Result.Nodes.getNodeAs<DeclStmt>(BeginDeclStmtName);
   const auto *EndDS = Result.Nodes.getNodeAs<DeclStmt>(EndDeclStmtName);
@@ -335,9 +373,28 @@ void UseStructuredBindingCheck::check(const MatchFinder::MatchResult &Result) {
 
   const auto *CFRS = Result.Nodes.getNodeAs<CXXForRangeStmt>(ForRangeStmtName);
   const auto DiagAndFix = [&BeginDS, &EndDS, &FirstVar, &SecondVar, &CFRS,
-                           this](SourceLocation DiagLoc,
-                                 SourceRange ReplaceRange,
-                                 TransferType TT = TT_ByVal) {
+                           &Result, this](SourceLocation DiagLoc,
+                                          SourceRange ReplaceRange,
+                                          TransferType TT = TT_ByVal) {
+    const SourceRange RemoveRange{BeginDS->getBeginLoc(), EndDS->getEndLoc()};
+    for (SourceRange Range : {RemoveRange, ReplaceRange}) {
+      const auto Tokens =
+          utils::lexer::getRawTokens(CharSourceRange::getTokenRange(Range),
+                                     *Result.SourceManager, getLangOpts());
+      if (Tokens.empty() ||
+          llvm::any_of(Tokens, [](const Token &T) { return T.is(tok::hash); }))
+        return;
+    }
+    for (const VarDecl *Var : {FirstVar, SecondVar}) {
+      const auto *II = Var->getIdentifier();
+      if (!II)
+        return;
+      const auto *MI = PP->getMacroDefinitionAtLoc(II, ReplaceRange.getBegin())
+                           .getMacroInfo();
+      if (MI && MI->isObjectLike())
+        return;
+    }
+
     const auto Prefix = [&TT]() -> StringRef {
       switch (TT) {
       case TT_ByVal:
@@ -358,13 +415,11 @@ void UseStructuredBindingCheck::check(const MatchFinder::MatchResult &Result) {
             .str();
     diag(DiagLoc, "use a structured binding to decompose a pair")
         << FixItHint::CreateReplacement(ReplaceRange, ReplacementText)
-        << FixItHint::CreateRemoval(
-               SourceRange{BeginDS->getBeginLoc(), EndDS->getEndLoc()});
+        << FixItHint::CreateRemoval(RemoveRange);
   };
 
-  if (const auto *COCE =
-          Result.Nodes.getNodeAs<CXXOperatorCallExpr>(StdTieAssignStmtName)) {
-    DiagAndFix(COCE->getBeginLoc(),
+  if (Tie) {
+    DiagAndFix(Tie->getBeginLoc(),
                Result.Nodes.getNodeAs<Expr>(StdTieExprName)->getSourceRange());
     return;
   }

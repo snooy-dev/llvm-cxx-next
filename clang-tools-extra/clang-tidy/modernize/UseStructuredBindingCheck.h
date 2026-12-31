@@ -22,11 +22,18 @@ class UseStructuredBindingCheck : public ClangTidyCheck {
 public:
   UseStructuredBindingCheck(StringRef Name, ClangTidyContext *Context)
       : ClangTidyCheck(Name, Context) {}
+  void registerPPCallbacks(const SourceManager &, Preprocessor *PP,
+                           Preprocessor *) override {
+    this->PP = PP;
+  }
   void registerMatchers(ast_matchers::MatchFinder *Finder) override;
   void check(const ast_matchers::MatchFinder::MatchResult &Result) override;
   bool isLanguageVersionSupported(const LangOptions &LangOpts) const override {
     return LangOpts.CPlusPlus17;
   }
+
+private:
+  Preprocessor *PP = nullptr;
 };
 
 } // namespace clang::tidy::modernize

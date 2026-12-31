@@ -110,6 +110,25 @@ bool areStatementsIdentical(const Stmt *FirstStmt, const Stmt *SecondStmt,
   return DataFirst == DataSecond;
 }
 
+bool isNameIndependent(const NamedDecl &D, const LangOptions &LangOpts) {
+  if (!LangOpts.CPlusPlus26 || !D.isPlaceholderVar(LangOpts))
+    return false;
+
+  // CWG 2764 excludes bindings with storage-class-specifiers. Array and
+  // aggregate bindings have no holding variable to check for storage.
+  if (const auto *BD = dyn_cast<BindingDecl>(&D)) {
+    const DecompositionDecl *Decomp = BD->getDecomposedDecl();
+    return Decomp && Decomp->hasLocalStorage();
+  }
+
+  if (const auto *FD = dyn_cast<FieldDecl>(&D)) {
+    const RecordDecl *Parent = FD->getParent();
+    return Parent && !(Parent->isUnion() && Parent->isAnonymousStructOrUnion());
+  }
+
+  return true;
+}
+
 const IndirectFieldDecl *
 findOutermostIndirectFieldDeclForField(const FieldDecl *FD) {
   const RecordDecl *Record = FD->getParent();
