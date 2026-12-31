@@ -5,6 +5,26 @@
 
 constexpr int global = 3;
 
+constexpr bool capture_object() {
+  constexpr int x = 5;
+  return [&x] { return &x; }() == &x;
+}
+static_assert(capture_object());
+
+constexpr auto scalar_distance() {
+  constexpr auto p = &global + 1;
+  return p - &global;
+}
+static_assert(scalar_distance() == 1);
+
+constexpr int read_past() {
+  constexpr auto p = &global + 1;
+  return *p; // expected-note {{read of dereferenced one-past-the-end pointer is not allowed in a constant expression}}
+}
+static_assert(read_past() == 3);
+// expected-error@-1 {{static assertion expression is not an integral constant expression}}
+// expected-note@-2 {{in call to 'read_past()'}}
+
 void local() {
   constexpr const int &g = global;
   static_assert(g == 3);
@@ -68,6 +88,13 @@ constexpr int captured() {
   return [&] { return r; }();
 }
 static_assert(captured() == 5);
+
+constexpr bool capture_identity() {
+  constexpr int x = 5;
+  constexpr const int &r = x;
+  return [&x, &r] { return &x == &r; }();
+}
+static_assert(capture_identity());
 
 constexpr const int &identity(const int &x) { return x; }
 
