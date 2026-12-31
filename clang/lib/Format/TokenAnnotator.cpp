@@ -1862,6 +1862,18 @@ private:
     default:
       break;
     }
+
+    // In A...[I] && n < 1, the comparison rules out a declarator. Wait until
+    // we can distinguish the comparison from a template-id in T...[I] *f<U>().
+    if (IsCpp && Tok->is(TT_BinaryOperator) && Tok->isNot(tok::equal) && Prev &&
+        Prev->endsSequence(tok::identifier, TT_PointerOrReference,
+                           tok::r_square)) {
+      auto *Op = Prev->getPreviousNonComment();
+      if (!Op->isTypeFinalized() &&
+          Op->getPreviousNonComment()->closesPackIndex()) {
+        Op->setType(TT_BinaryOperator);
+      }
+    }
     return true;
   }
 
@@ -3140,6 +3152,8 @@ private:
       // A pack index can denote a type or an expression. Rule out a
       // declarator before using the usual pointer and reference heuristics.
       if (NextToken->Tok.isSimpleTypeSpecifier(LangOpts) ||
+          NextToken->isOneOf(tok::kw_const_cast, tok::kw_dynamic_cast,
+                             tok::kw_reinterpret_cast, tok::kw_static_cast) ||
           NextToken->startsPackIndex() ||
           NextToken->startsSequence(tok::identifier, tok::period)) {
         return TT_BinaryOperator;

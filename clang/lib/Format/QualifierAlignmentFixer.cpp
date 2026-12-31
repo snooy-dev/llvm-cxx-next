@@ -133,6 +133,10 @@ static void rotateTokens(const SourceManager &SourceMgr,
   // Then move through the other tokens.
   auto *Tok = Begin;
   while (Tok != End) {
+    // Joining tokens with spaces would extend the comment over the declaration.
+    if (isLineComment(*Tok))
+      return;
+
     if (!NewText.empty() && !endsWithSpace(NewText) &&
         Tok->isNot(tok::coloncolon)) {
       NewText += " ";
@@ -220,7 +224,7 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeRight(
     // `Foo() const override` -> `Foo() const final`
     // `Foo() const volatile override` -> `Foo() const volatile override`
     // `Foo() volatile const final` -> `Foo() const volatile final`
-    if (PreviousCheck->is(tok::r_paren) || PreviousCheck->closesPackIndex())
+    if (PreviousCheck->is(tok::r_paren))
       return true;
 
     // The cases:
@@ -247,7 +251,8 @@ const FormatToken *LeftRightQualifierAlignmentFixer::analyzeRight(
     //   requires Concept1<T> && requires Concept2<T>
     // Foo const f();
     // ```
-    if (PreviousCheck->is(TT_TemplateCloser)) {
+    if (PreviousCheck->is(TT_TemplateCloser) ||
+        PreviousCheck->closesPackIndex()) {
       // If the token closes a template<> or requires clause, then it is a left
       // qualifier and should be moved to the right.
       return !(PreviousCheck->ClosesTemplateDeclaration ||
