@@ -2566,6 +2566,18 @@ bool VarDecl::isUsableInConstantExpressions(const ASTContext &Context) const {
   return true;
 }
 
+const VarDecl *VarDecl::getLocalConstexprReferent() const {
+  if (!isConstexpr() || !getType()->isReferenceType() || !hasLocalStorage() ||
+      !getLangOpts().CPlusPlus26 || !hasConstantInitialization())
+    return nullptr;
+  const APValue *V = evaluateValue();
+  if (!V || !V->isLValue())
+    return nullptr;
+  const auto *Base = V->getLValueBase().dyn_cast<const ValueDecl *>();
+  const auto *Object = dyn_cast_if_present<VarDecl>(Base);
+  return Object && Object->hasLocalStorage() ? Object : nullptr;
+}
+
 /// Convert the initializer for this declaration to the elaborated EvaluatedStmt
 /// form, which contains extra information on the evaluated value of the
 /// initializer.

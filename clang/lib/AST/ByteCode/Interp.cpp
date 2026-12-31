@@ -106,7 +106,8 @@ static bool diagnoseUnknownDecl(InterpState &S, CodePtr OpPC,
   // that if nobody will see it anyway. This should be handled in the caller.
   assert(S.diagnosing());
 
-  if (isa<ParmVarDecl>(D)) {
+  const auto *Var = dyn_cast<VarDecl>(D);
+  if (isa<ParmVarDecl>(D) || (Var && Var->getLocalConstexprReferent())) {
     if (D->getType()->isReferenceType()) {
       if (S.inConstantContext() && S.getLangOpts().CPlusPlus &&
           !S.getLangOpts().CPlusPlus11) {
