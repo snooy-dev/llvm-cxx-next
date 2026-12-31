@@ -13419,6 +13419,37 @@ TEST_F(FormatTest, PackIndexing) {
   verifyFormat("return args...[I][0] * n;");
 }
 
+TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
+  constexpr StringRef Code = "void f(int n) {\n"
+                             "  A...[0] * static_cast<int>(n);\n"
+                             "  A...[0] & static_cast<int>(n);\n"
+                             "  A...[0] && static_cast<bool>(n);\n"
+                             "  A...[0] && n == 1;\n"
+                             "  A...[0] && n != 1;\n"
+                             "  A...[0] && n < 1;\n"
+                             "  A...[0] && n > 1;\n"
+                             "  A...[0] && n <= 1;\n"
+                             "  A...[0] && n >= 1;\n"
+                             "}";
+  verifyFormat(Code);
+  verifyGoogleFormat(Code);
+  verifyFormat("void f() { A...[0] * reinterpret_cast<long>(p); }");
+  verifyFormat("void f() { A...[0] & const_cast<int &>(n); }");
+  verifyFormat("void f() { A...[0] && dynamic_cast<D *>(p); }");
+  verifyFormat("template <> T...[0] *f<int>();");
+
+  verifyFormat("void f() {\n"
+               "  T...[0] *p = nullptr;\n"
+               "  T...[1] &r = x;\n"
+               "  T...[2] &&s = g();\n"
+               "}");
+  verifyGoogleFormat("void f() {\n"
+                     "  T...[0]* p = nullptr;\n"
+                     "  T...[1]& r = x;\n"
+                     "  T...[2]&& s = g();\n"
+                     "}");
+}
+
 TEST_F(FormatTest, AdaptivelyFormatsPointersAndReferences) {
   auto Style = getGoogleStyle();
   EXPECT_FALSE(Style.DerivePointerAlignment);

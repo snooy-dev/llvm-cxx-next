@@ -474,6 +474,9 @@ TEST_F(QualifierFixerTest, RightQualifier) {
   // Comments
   const int ColumnLimit = Style.ColumnLimit;
   Style.ColumnLimit = 200;
+  verifyFormat("int const // keep\n"
+               "    volatile *p;",
+               Style);
   verifyFormat("/*c*/ Foo const *foo;", "const /*c*/ Foo *foo;", Style);
   verifyFormat("Foo const /*c*/ *foo;", "const Foo /*c*/ *foo;", Style);
   verifyFormat("Foo const * /*c*/ foo;", "const Foo * /*c*/ foo;", Style);
@@ -1410,13 +1413,28 @@ TEST_F(QualifierFixerTest, PackIndexing) {
   Style.QualifierOrder = {"type", "const", "volatile"};
   verifyFormat("const Types...[0] x;", Style);
   verifyFormat("Types...[0] const x;", Style);
+  verifyFormat("Types...[0] const volatile *p;",
+               "Types...[0] volatile const *p;", Style);
   verifyFormat("const typename Types...[I]::type x;", Style);
   verifyFormat("const Types... /*index*/[I] x;", Style);
   verifyFormat("void f(Types const... args);", "void f(const Types... args);",
                Style);
+  verifyFormat("template <bool... B>\n"
+               "  requires B...[0]\n"
+               "int const *f();",
+               "template <bool... B> requires B...[0] const int *f();", Style);
+
+  constexpr StringRef WithComments = "template <class... T> struct S {\n"
+                                     "  T...[0] const // keep\n"
+                                     "      volatile *p;\n"
+                                     "  T...[0] volatile // keep\n"
+                                     "      const *q;\n"
+                                     "};";
+  verifyFormat(WithComments, Style);
 
   Style.QualifierAlignment = FormatStyle::QAS_Left;
   Style.QualifierOrder = {"const", "volatile", "type"};
+  verifyFormat(WithComments, Style);
   verifyFormat("typename Types...[I]::type const x;", Style);
   verifyFormat("typename Types...[I]::size_t const x;", Style);
   verifyFormat("typename Types...[Ns...[0]]::template A<int>::size_t const x;",
