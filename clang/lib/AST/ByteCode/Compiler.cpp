@@ -6129,6 +6129,12 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
       }
     }
 
+    // For non-array objects the one-past position is stored separately from
+    // the path, which still designates the object itself.
+    if (Val.isLValueOnePastTheEnd() &&
+        (!this->emitConstUint8(1, Info) || !this->emitAddOffsetUint8(Info)))
+      return false;
+
     if (isPtrType(ValType))
       return true;
 
@@ -8657,13 +8663,16 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
     }
     return this->emitGetPtrLocal(Offset, E) && maybePopPtr();
   }
-  // The global index also contains local constexpr variables. A reference to
-  // an automatic object needs the enclosing invocation's capture instead.
+  // The global index also contains local constexpr variables. An odr-use of
+  // a captured object needs the enclosing invocation's storage in C++26.
   const auto *DRE = dyn_cast_if_present<DeclRefExpr>(E);
   const auto *VD = dyn_cast<VarDecl>(D);
   bool IsCapturedLocalRef = DRE && DRE->refersToEnclosingVariableOrCapture() &&
                             VD && VD->getLocalConstexprReferent();
-  if (auto GlobalIndex = P.getGlobal(D); GlobalIndex && !IsCapturedLocalRef) {
+  bool UseCapture = Ctx.getLangOpts().CPlusPlus26 && DRE &&
+                    !DRE->isNonOdrUse() && this->hasLambdaCapture(D);
+  if (auto GlobalIndex = P.getGlobal(D);
+      GlobalIndex && !IsCapturedLocalRef && !UseCapture) {
     if (IsReference) {
       if (!Ctx.getLangOpts().CPlusPlus11)
         return this->emitGetGlobal(classifyPrim(E), *GlobalIndex, E);
