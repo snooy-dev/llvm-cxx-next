@@ -13381,6 +13381,128 @@ TEST_F(FormatTest, UnderstandsEllipsis) {
   verifyFormat("template <int *... PP> a;", Style);
 }
 
+TEST_F(FormatTest, PackIndexing) {
+  verifyFormat("using U = typename T...[I[0]]::type;");
+  verifyFormat("T...[0] *ptr;");
+  verifyFormat("void f(T...[0] *p, T...[1] &r, T...[2] &&s);");
+  verifyFormat("void f(T... /*index*/[I] &ref);");
+  verifyFormat("auto f() -> T...[I] **;");
+
+  auto Style = getLLVMStyle();
+  Style.PointerAlignment = FormatStyle::PAS_Left;
+  verifyFormat("void f(T...[0]* p, T...[I...[0]]&& r);", Style);
+
+  verifyFormat("return args...[I] * n;");
+  verifyFormat("void f() { args...[0] * args...[1]; }");
+  verifyFormat("void f() { args...[0] & int{1}; }");
+  verifyFormat("void f() { args...[0] && obj.ready(); }");
+  verifyFormat("void f() { sizeof args...[0] * n; }");
+  verifyFormat("co_return args...[I] && flag;");
+  verifyFormat("void f() { g() + args...[I] * n; }");
+  verifyFormat("for (auto x : args...[I] * n) {\n"
+               "}");
+  verifyFormat("switch (x) {\n"
+               "case Args...[I] * n:\n"
+               "  break;\n"
+               "case A ... B:\n"
+               "  break;\n"
+               "}");
+  verifyFormat("auto mask = args...[I] & bits;");
+  verifyFormat("if (args...[I] && ready) {\n"
+               "  f();\n"
+               "}");
+  verifyFormat("template <bool... B>\n"
+               "  requires(B...[0] && flag)\n"
+               "void f();");
+  verifyFormat("return data[args...[0] * n];");
+  verifyFormat("return (args...[0] && ... && args);");
+  verifyFormat("return args...[I][0] * n;");
+}
+
+TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
+  constexpr StringRef Code = "void f(int n) {\n"
+                             "  A...[0] * static_cast<int>(n);\n"
+                             "  A...[0] & static_cast<int>(n);\n"
+                             "  A...[0] && static_cast<bool>(n);\n"
+                             "  A...[0] && n == 1;\n"
+                             "  A...[0] && n != 1;\n"
+                             "  A...[0] && n < 1;\n"
+                             "  A...[0] && n > 1;\n"
+                             "  A...[0] && n <= 1;\n"
+                             "  A...[0] && n >= 1;\n"
+                             "  A...[0] & (n + 1);\n"
+                             "  A...[0] && n ? 2 : 3;\n"
+                             "  A...[0] && n++;\n"
+                             "  A...[0] & &n;\n"
+                             "  A...[0] & &n = 42;\n"
+                             "  A...[0] * (this->ready + 1);\n"
+                             "  A...[0] && a[0] == 1;\n"
+                             "  A...[0] & ((n + 1));\n"
+                             "  A...[0] * a[0] + 1;\n"
+                             "  A...[0] && [] { return true; }();\n"
+                             "  A...[0] && requires { n; };\n"
+                             "}";
+  verifyFormat(Code);
+  verifyGoogleFormat(Code);
+  verifyFormat("void f() { A...[0] * reinterpret_cast<long>(p); }");
+  verifyFormat("void f() { A...[0] & const_cast<int &>(n); }");
+  verifyFormat("void f() { A...[0] && dynamic_cast<D *>(p); }");
+  verifyFormat("template <> T...[0] *f<int>();");
+
+  verifyFormat("void f() {\n"
+               "  T...[0] *p = nullptr;\n"
+               "  T...[0] *q[2];\n"
+               "  T...[1] &r = x;\n"
+               "  T...[2] &&s = g();\n"
+               "}");
+  verifyGoogleFormat("void f() {\n"
+                     "  T...[0]* p = nullptr;\n"
+                     "  T...[0]* q[2];\n"
+                     "  T...[1]& r = x;\n"
+                     "  T...[2]&& s = g();\n"
+                     "}");
+}
+
+TEST_F(FormatTest, PackIndexingBeforeParenthesizedOperands) {
+  constexpr StringRef Code = "void g() {\n"
+                             "  A...[0] && fp(n) == 1;\n"
+                             "  A...[0] * (n) + 1;\n"
+                             "  A...[0] * (*a + 1);\n"
+                             "  A...[0] * (int)n;\n"
+                             "  A...[0] && f(a[n]) != 0;\n"
+                             "  A...[0] & ((n)) + 1;\n"
+                             "  A...[0] * (*a) + 1;\n"
+                             "  A...[0] * *a + 1;\n"
+                             "  A...[0] * *(a + 1);\n"
+                             "  A...[0] & *a;\n"
+                             "  A...[0] * (int)(n);\n"
+                             "  A...[0] * make(n).value;\n"
+                             "  A...[0] && ns::f(n) == 1;\n"
+                             "  A...[0] * (p->value + 1);\n"
+                             "}";
+  verifyFormat(Code);
+  verifyGoogleFormat(Code);
+
+  verifyFormat("void g() {\n"
+               "  T...[0] *(*fp)(int);\n"
+               "  T...[0] *p[2];\n"
+               "  T...[0] *(q);\n"
+               "  T...[0] *(fn)(int);\n"
+               "  T...[0] *(s)(p[0] + 1);\n"
+               "  T...[0] **pp = p;\n"
+               "  T...[0] *r(p[0] + 1);\n"
+               "}");
+  verifyGoogleFormat("void g() {\n"
+                     "  T...[0]* (*fp)(int);\n"
+                     "  T...[0]* p[2];\n"
+                     "  T...[0]*(q);\n"
+                     "  T...[0]*(fn)(int);\n"
+                     "  T...[0]*(s)(p[0] + 1);\n"
+                     "  T...[0]** pp = p;\n"
+                     "  T...[0]* r(p[0] + 1);\n"
+                     "}");
+}
+
 TEST_F(FormatTest, AdaptivelyFormatsPointersAndReferences) {
   auto Style = getGoogleStyle();
   EXPECT_FALSE(Style.DerivePointerAlignment);
@@ -24649,6 +24771,18 @@ TEST_F(FormatTest, Concepts) {
 
   verifyNoCrash("template <typename T>\n"
                 "concept C = [] && requires(T t) { typename T::size_type; };");
+}
+
+TEST_F(FormatTest, PackIndexingInRequiresClause) {
+  verifyFormat("template <bool... B>\n"
+               "  requires B...[0] && flag\n"
+               "void f();");
+  verifyFormat("template <bool... B>\n"
+               "void f()\n"
+               "  requires B...[I...[0]];");
+  verifyFormat("template <class... T>\n"
+               "  requires T...[0]::value\n"
+               "[[nodiscard]] int f();");
 }
 
 TEST_F(FormatTest, RequiresClausesPositions) {

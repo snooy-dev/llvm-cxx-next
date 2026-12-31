@@ -785,6 +785,17 @@ public:
                    TT_TemplateCloser);
   }
 
+  /// Matches both pack-index-specifiers and pack-index-expressions.
+  bool startsPackIndex() const {
+    return startsSequence(tok::identifier, tok::ellipsis, tok::l_square);
+  }
+
+  bool closesPackIndex() const {
+    return is(tok::r_square) && MatchingParen &&
+           MatchingParen->endsSequence(tok::l_square, tok::ellipsis,
+                                       tok::identifier);
+  }
+
   /// Returns \c true if this is a "." or "->" accessing a member.
   bool isMemberAccess() const {
     return isOneOf(tok::arrow, tok::period, tok::arrowstar) &&
