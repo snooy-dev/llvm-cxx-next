@@ -90,6 +90,35 @@ void instantiate() {
   clang_analyzer_eval(n == 1); // expected-warning {{TRUE}}
 }
 
+void returnFromConditionalValue(int &n, bool b) {
+  template for (auto x : identity(b ? Guard{n} : Guard{n})) {
+    return;
+  }
+}
+
+int returnFromConditionalCalls(int &n, bool b, bool early) {
+  template for (auto x : b ? identity(Guard{n}) : identity(Guard{n})) {
+    if (early)
+      return n;
+  }
+  return n;
+}
+
+void checkConditionalReturns(bool b) {
+  int n = 0;
+  returnFromConditionalValue(n, b);
+  clang_analyzer_eval(n == 1); // expected-warning {{TRUE}}
+
+  // The return operand is evaluated before the extended temporary dies.
+  n = 0;
+  int result = returnFromConditionalCalls(n, b, true);
+  clang_analyzer_eval(result == 0 && n == 1); // expected-warning {{TRUE}}
+
+  n = 0;
+  result = returnFromConditionalCalls(n, b, false);
+  clang_analyzer_eval(result == 1 && n == 1); // expected-warning {{TRUE}}
+}
+
 constexpr Range value(const Temp &) { return range; }
 
 void byValue() {
