@@ -83,6 +83,26 @@ struct Derived : Base {
   // CHECK-FIXES: {{\[\[maybe_unused\]\]}} inline /*keep*/ void o() WRAP(clang::nonblocking) override = delete(WHY(virtual function));
 };
 
+template <class T> using R = T;
+
+struct Prefixes : Base {
+  R<void> virtual f() = delete;
+  // CHECK-MESSAGES: :[[@LINE-1]]:19: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: R<void> f() override = delete;
+
+  decltype(void()) virtual g() = delete("why");
+  // CHECK-MESSAGES: :[[@LINE-1]]:28: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: decltype(void()) g() override = delete("why");
+
+  __attribute__((unused)) virtual void h() = delete;
+  // CHECK-MESSAGES: :[[@LINE-1]]:40: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: __attribute__((unused)) void h() override = delete;
+
+  R<void> DROP(virtual) virtual i() = delete(WHY(virtual));
+  // CHECK-MESSAGES: :[[@LINE-1]]:33: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'
+  // CHECK-FIXES: R<void> DROP(virtual) i() override = delete(WHY(virtual));
+};
+
 struct Uneditable : Base {
   virtual void f() COMBINED;
   // CHECK-MESSAGES: :[[@LINE-1]]:16: warning: prefer using 'override' or (rarely) 'final' instead of 'virtual'

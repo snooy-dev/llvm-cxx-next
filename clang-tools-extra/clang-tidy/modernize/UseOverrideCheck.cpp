@@ -252,17 +252,22 @@ void UseOverrideCheck::check(const MatchFinder::MatchResult &Result) {
   CharSourceRange VirtualRange;
   if (HasVirtual) {
     ArrayRef<Token> Specifiers = Tokens;
-    while (IsDeleted && !Specifiers.empty() &&
-           Specifiers.front().is(tok::l_square)) {
-      if (consumeGroup(Specifiers, tok::l_square, tok::r_square).empty())
-        return;
-    }
-    for (const Token &Tok : Specifiers) {
-      // For deleted methods, restrict the search to leading specifiers.
-      // A macro argument or a stringized reason can also spell 'virtual'.
-      if (IsDeleted && (!Tok.getIdentifierInfo() ||
-                        Tok.getLocation() == Method->getLocation()))
-        break;
+    if (IsDeleted)
+      Specifiers = Specifiers.take_while([&](const Token &Tok) {
+        return Tok.isNot(tok::hash) &&
+               Tok.getLocation() != Method->getLocation();
+      });
+    while (!Specifiers.empty()) {
+      // 'virtual' can follow a type or an attribute. Skip their nested
+      // tokens and macro arguments, which can themselves spell 'virtual'.
+      const Token &Tok = Specifiers.front();
+      if (IsDeleted && Tok.isOneOf(tok::l_paren, tok::l_square)) {
+        const auto Close = Tok.is(tok::l_paren) ? tok::r_paren : tok::r_square;
+        if (consumeGroup(Specifiers, Tok.getKind(), Close).empty())
+          return;
+        continue;
+      }
+      Specifiers = Specifiers.drop_front();
       if (Tok.isNot(tok::kw_virtual))
         continue;
       if (IsDeleted && PP->getMacroDefinitionAtLoc(Tok.getIdentifierInfo(),
