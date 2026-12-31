@@ -3441,15 +3441,17 @@ CFGBlock *CFGBuilder::VisitReturnStmt(Stmt *S) {
         ConstructionContextLayer::create(cfg->getBumpVectorContext(), R),
         R->getRetValue());
 
-  // A noreturn destructor already has an edge to the exit. Otherwise the
-  // exit predecessor must contain the return for fallthrough analysis.
-  // Visit the operand below at the entry to the cleanups, before destruction.
-  if (Block->hasNoReturnElement()) {
-    appendStmt(Block, S);
-  } else {
+  // A noreturn destructor already has an edge to the exit.
+  if (!Block->hasNoReturnElement())
     addSuccessor(CleanupTail, &cfg->getExit());
-    appendStmt(CleanupTail, S);
-  }
+
+  // Fallthrough analysis looks for the return in the exit predecessor.
+  // If every cleanup path sinks, the tail is unreachable, but the return
+  // itself still executes. Evaluate the operand at the entry in either case.
+  CFGBlock *ReturnBlock = CleanupTail;
+  if (Block != CleanupTail && Block->isInevitablySinking())
+    ReturnBlock = Block;
+  appendStmt(ReturnBlock, S);
 
   // Visit children
   if (ReturnStmt *RS = dyn_cast<ReturnStmt>(S)) {
