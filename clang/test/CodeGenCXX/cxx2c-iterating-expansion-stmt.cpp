@@ -1,8 +1,5 @@
 // RUN: %clang_cc1 -std=c++2c -triple x86_64-unknown-linux-gnu -emit-llvm -o - %s | FileCheck %s
 
-// Iterating expansion statements are currently not supported.
-// XFAIL: *
-
 template <typename T, __SIZE_TYPE__ size>
 struct Array {
   T data[size]{};
@@ -135,7 +132,7 @@ int custom_iterator() {
 // CHECK-NEXT:   %call = call {{.*}} ptr @_ZNK5ArrayIiLm3EE5beginEv(ptr {{.*}} @_ZZ2f1vE8integers)
 // CHECK-NEXT:   store ptr %call, ptr %__begin1, align 8
 // CHECK-NEXT:   %0 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr = getelementptr inbounds i32, ptr %0, i64 0
+// CHECK-NEXT:   %add.ptr = getelementptr inbounds i8, ptr %0, i64 0
 // CHECK-NEXT:   store ptr %add.ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %1 = load ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %2 = load i32, ptr %1, align 4
@@ -147,7 +144,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next
 // CHECK: expand.next:
 // CHECK-NEXT:   %5 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i32, ptr %5, i64 1
+// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i8, ptr %5, i64 4
 // CHECK-NEXT:   store ptr %add.ptr2, ptr %__iter11, align 8
 // CHECK-NEXT:   %6 = load ptr, ptr %__iter11, align 8
 // CHECK-NEXT:   %7 = load i32, ptr %6, align 4
@@ -159,7 +156,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next5
 // CHECK: expand.next5:
 // CHECK-NEXT:   %10 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr7 = getelementptr inbounds i32, ptr %10, i64 2
+// CHECK-NEXT:   %add.ptr7 = getelementptr inbounds i8, ptr %10, i64 8
 // CHECK-NEXT:   store ptr %add.ptr7, ptr %__iter16, align 8
 // CHECK-NEXT:   %11 = load ptr, ptr %__iter16, align 8
 // CHECK-NEXT:   %12 = load i32, ptr %11, align 4
@@ -269,7 +266,7 @@ int custom_iterator() {
 // CHECK-NEXT:   %call = call {{.*}} ptr @_ZNK5ArrayIiLm2EE5beginEv(ptr {{.*}} @_ZZ2f4vE1a)
 // CHECK-NEXT:   store ptr %call, ptr %__begin1, align 8
 // CHECK-NEXT:   %0 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr = getelementptr inbounds i32, ptr %0, i64 0
+// CHECK-NEXT:   %add.ptr = getelementptr inbounds i8, ptr %0, i64 0
 // CHECK-NEXT:   store ptr %add.ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %1 = load ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %2 = load i32, ptr %1, align 4
@@ -278,7 +275,7 @@ int custom_iterator() {
 // CHECK-NEXT:   %call1 = call {{.*}} ptr @_ZNK5ArrayIiLm2EE5beginEv(ptr {{.*}} @_ZZ2f4vE1b)
 // CHECK-NEXT:   store ptr %call1, ptr %__begin2, align 8
 // CHECK-NEXT:   %3 = load ptr, ptr %__begin2, align 8
-// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i32, ptr %3, i64 0
+// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i8, ptr %3, i64 0
 // CHECK-NEXT:   store ptr %add.ptr2, ptr %__iter2, align 8
 // CHECK-NEXT:   %4 = load ptr, ptr %__iter2, align 8
 // CHECK-NEXT:   %5 = load i32, ptr %4, align 4
@@ -292,7 +289,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next
 // CHECK: expand.next:
 // CHECK-NEXT:   %9 = load ptr, ptr %__begin2, align 8
-// CHECK-NEXT:   %add.ptr5 = getelementptr inbounds i32, ptr %9, i64 1
+// CHECK-NEXT:   %add.ptr5 = getelementptr inbounds i8, ptr %9, i64 4
 // CHECK-NEXT:   store ptr %add.ptr5, ptr %__iter24, align 8
 // CHECK-NEXT:   %10 = load ptr, ptr %__iter24, align 8
 // CHECK-NEXT:   %11 = load i32, ptr %10, align 4
@@ -308,7 +305,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next9
 // CHECK: expand.next9:
 // CHECK-NEXT:   %15 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr11 = getelementptr inbounds i32, ptr %15, i64 1
+// CHECK-NEXT:   %add.ptr11 = getelementptr inbounds i8, ptr %15, i64 4
 // CHECK-NEXT:   store ptr %add.ptr11, ptr %__iter110, align 8
 // CHECK-NEXT:   %16 = load ptr, ptr %__iter110, align 8
 // CHECK-NEXT:   %17 = load i32, ptr %16, align 4
@@ -317,7 +314,7 @@ int custom_iterator() {
 // CHECK-NEXT:   %call15 = call {{.*}} ptr @_ZNK5ArrayIiLm2EE5beginEv(ptr {{.*}} @_ZZ2f4vE1b)
 // CHECK-NEXT:   store ptr %call15, ptr %__begin214, align 8
 // CHECK-NEXT:   %18 = load ptr, ptr %__begin214, align 8
-// CHECK-NEXT:   %add.ptr17 = getelementptr inbounds i32, ptr %18, i64 0
+// CHECK-NEXT:   %add.ptr17 = getelementptr inbounds i8, ptr %18, i64 0
 // CHECK-NEXT:   store ptr %add.ptr17, ptr %__iter216, align 8
 // CHECK-NEXT:   %19 = load ptr, ptr %__iter216, align 8
 // CHECK-NEXT:   %20 = load i32, ptr %19, align 4
@@ -331,7 +328,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next21
 // CHECK: expand.next21:
 // CHECK-NEXT:   %24 = load ptr, ptr %__begin214, align 8
-// CHECK-NEXT:   %add.ptr23 = getelementptr inbounds i32, ptr %24, i64 1
+// CHECK-NEXT:   %add.ptr23 = getelementptr inbounds i8, ptr %24, i64 4
 // CHECK-NEXT:   store ptr %add.ptr23, ptr %__iter222, align 8
 // CHECK-NEXT:   %25 = load ptr, ptr %__iter222, align 8
 // CHECK-NEXT:   %26 = load i32, ptr %25, align 4
@@ -408,7 +405,7 @@ int custom_iterator() {
 // CHECK-NEXT:   %call = call {{.*}} ptr @_ZNK7Private5beginEv(ptr {{.*}} @_ZZN7Private11member_funcEvE2p1)
 // CHECK-NEXT:   store ptr %call, ptr %__begin1, align 8
 // CHECK-NEXT:   %0 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr = getelementptr inbounds i32, ptr %0, i64 0
+// CHECK-NEXT:   %add.ptr = getelementptr inbounds i8, ptr %0, i64 0
 // CHECK-NEXT:   store ptr %add.ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %1 = load ptr, ptr %__iter1, align 8
 // CHECK-NEXT:   %2 = load i32, ptr %1, align 4
@@ -420,7 +417,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next
 // CHECK: expand.next:
 // CHECK-NEXT:   %5 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i32, ptr %5, i64 1
+// CHECK-NEXT:   %add.ptr2 = getelementptr inbounds i8, ptr %5, i64 4
 // CHECK-NEXT:   store ptr %add.ptr2, ptr %__iter11, align 8
 // CHECK-NEXT:   %6 = load ptr, ptr %__iter11, align 8
 // CHECK-NEXT:   %7 = load i32, ptr %6, align 4
@@ -432,7 +429,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next5
 // CHECK: expand.next5:
 // CHECK-NEXT:   %10 = load ptr, ptr %__begin1, align 8
-// CHECK-NEXT:   %add.ptr7 = getelementptr inbounds i32, ptr %10, i64 2
+// CHECK-NEXT:   %add.ptr7 = getelementptr inbounds i8, ptr %10, i64 8
 // CHECK-NEXT:   store ptr %add.ptr7, ptr %__iter16, align 8
 // CHECK-NEXT:   %11 = load ptr, ptr %__iter16, align 8
 // CHECK-NEXT:   %12 = load i32, ptr %11, align 4
@@ -474,7 +471,7 @@ int custom_iterator() {
 // CHECK-NEXT:   store ptr @_ZZ15custom_iteratorvE1c, ptr %__range1, align 8
 // CHECK-NEXT:   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %__begin1, ptr align 4 @__const._Z15custom_iteratorv.__begin1, i64 4, i1 false)
 // CHECK-NEXT:   %call = call i32 @_ZNK14CustomIterator8iteratorplEi(ptr {{.*}} %__begin1, i32 {{.*}} 0)
-// CHECK: %coerce.dive = getelementptr inbounds nuw %"struct.CustomIterator::iterator", ptr %__iter1, i32 0, i32 0
+// CHECK: %coerce.dive = getelementptr inbounds nuw i8, ptr %__iter1, i64 0
 // CHECK-NEXT:   store i32 %call, ptr %coerce.dive, align 4
 // CHECK-NEXT:   %call1 = call {{.*}} i32 @_ZNK14CustomIterator8iteratordeEv(ptr {{.*}} %__iter1)
 // CHECK-NEXT:   store i32 %call1, ptr %x, align 4
@@ -485,7 +482,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next
 // CHECK: expand.next:
 // CHECK-NEXT:   %call3 = call i32 @_ZNK14CustomIterator8iteratorplEi(ptr {{.*}} %__begin1, i32 {{.*}} 1)
-// CHECK: %coerce.dive4 = getelementptr inbounds nuw %"struct.CustomIterator::iterator", ptr %__iter12, i32 0, i32 0
+// CHECK: %coerce.dive4 = getelementptr inbounds nuw i8, ptr %__iter12, i64 0
 // CHECK-NEXT:   store i32 %call3, ptr %coerce.dive4, align 4
 // CHECK-NEXT:   %call6 = call {{.*}} i32 @_ZNK14CustomIterator8iteratordeEv(ptr {{.*}} %__iter12)
 // CHECK-NEXT:   store i32 %call6, ptr %x5, align 4
@@ -496,7 +493,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next8
 // CHECK: expand.next8:
 // CHECK-NEXT:   %call10 = call i32 @_ZNK14CustomIterator8iteratorplEi(ptr {{.*}} %__begin1, i32 {{.*}} 2)
-// CHECK: %coerce.dive11 = getelementptr inbounds nuw %"struct.CustomIterator::iterator", ptr %__iter19, i32 0, i32 0
+// CHECK: %coerce.dive11 = getelementptr inbounds nuw i8, ptr %__iter19, i64 0
 // CHECK-NEXT:   store i32 %call10, ptr %coerce.dive11, align 4
 // CHECK-NEXT:   %call13 = call {{.*}} i32 @_ZNK14CustomIterator8iteratordeEv(ptr {{.*}} %__iter19)
 // CHECK-NEXT:   store i32 %call13, ptr %x12, align 4
@@ -507,7 +504,7 @@ int custom_iterator() {
 // CHECK-NEXT:   br label %expand.next15
 // CHECK: expand.next15:
 // CHECK-NEXT:   %call17 = call i32 @_ZNK14CustomIterator8iteratorplEi(ptr {{.*}} %__begin1, i32 {{.*}} 3)
-// CHECK: %coerce.dive18 = getelementptr inbounds nuw %"struct.CustomIterator::iterator", ptr %__iter116, i32 0, i32 0
+// CHECK: %coerce.dive18 = getelementptr inbounds nuw i8, ptr %__iter116, i64 0
 // CHECK-NEXT:   store i32 %call17, ptr %coerce.dive18, align 4
 // CHECK-NEXT:   %call20 = call {{.*}} i32 @_ZNK14CustomIterator8iteratordeEv(ptr {{.*}} %__iter116)
 // CHECK-NEXT:   store i32 %call20, ptr %x19, align 4
@@ -549,3 +546,24 @@ int custom_iterator() {
 // CHECK: expand.end39:
 // CHECK-NEXT:   %12 = load i32, ptr %sum, align 4
 // CHECK-NEXT:   ret i32 %12
+
+// A constant reference to the range must not elide the temporary's cleanup.
+struct Guard {
+  ~Guard();
+};
+static constexpr Array<int, 1> values{42};
+constexpr const auto &get(const Guard &) { return values; }
+void consume(int);
+
+// CHECK-LABEL: define {{.*}} @_Z8lifetimev(
+// CHECK: call {{.*}} @_Z3getRK5Guard(
+// CHECK-NOT: @_ZN5GuardD1Ev
+// CHECK: call void @_Z7consumei(
+// CHECK: expand.end:
+// CHECK-NEXT: call void @_ZN5GuardD1Ev(
+// CHECK-NEXT: ret void
+void lifetime() {
+  template for (auto value : get(Guard{})) {
+    consume(value);
+  }
+}

@@ -5991,6 +5991,7 @@ Decl *Sema::BuildAnonymousStructOrUnion(Scope *S, DeclSpec &DS,
   assert(TInfo && "couldn't build declarator info for anonymous struct/union");
 
   // Create a declaration for this anonymous struct/union.
+  Record->setAnonymousStructOrUnion(true);
   NamedDecl *Anon = nullptr;
   if (RecordDecl *OwningClass = dyn_cast<RecordDecl>(Owner)) {
     Anon = FieldDecl::Create(
@@ -6028,9 +6029,6 @@ Decl *Sema::BuildAnonymousStructOrUnion(Scope *S, DeclSpec &DS,
     ActOnUninitializedDecl(Anon);
   }
   Anon->setImplicit();
-
-  // Mark this as an anonymous struct/union type.
-  Record->setAnonymousStructOrUnion(true);
 
   // Add the anonymous struct/union object to the current
   // context. We'll be referencing this object when we refer to one of
@@ -14227,6 +14225,23 @@ void Sema::AddInitializerToDecl(Decl *RealDecl, Expr *Init, bool DirectInit) {
     return;
   }
 
+  // Keep the typed operand in the initializer as well as using it for
+  // deduction. Otherwise the pattern would still refer to a dependent auto.
+  if (getLangOpts().CPlusPlus26 && Init->isTypeDependent()) {
+    auto *List = dyn_cast<ParenListExpr>(Init);
+    Expr *Operand = List && List->getNumExprs() == 1 ? List->getExpr(0) : Init;
+    if (isUnresolvedExpansionVariable(Operand)) {
+      ExprResult Result = ResolveExpansionVariable(Operand);
+      if (Result.isInvalid()) {
+        ActOnInitializerError(VDecl);
+        return;
+      }
+      Init = List ? ParenListExpr::Create(Context, List->getLParenLoc(),
+                                          Result.get(), List->getRParenLoc())
+                  : Result.get();
+    }
+  }
+
   // C++11 [decl.spec.auto]p6. Deduce the type which 'auto' stands in for.
   if (VDecl->getType()->isUndeducedType()) {
     if (Init->containsErrors()) {
@@ -16679,6 +16694,7 @@ Decl *Sema::ActOnStartOfFunctionDef(Scope *FnBodyScope, Decl *D,
       assert(inTemplateInstantiation() &&
              "There should be an active template instantiation on the stack "
              "when instantiating a generic lambda!");
+      Sema::ContextRAII EnterLambdaBody(*this, FD);
       RebuildLambdaScopeInfo(cast<CXXMethodDecl>(D));
     }
   } else {

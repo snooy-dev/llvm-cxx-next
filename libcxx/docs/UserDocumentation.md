@@ -62,18 +62,98 @@ when `-fexperimental-library` is passed:
 - `std::chrono::tzdb` and related time zone functionality
 - `<syncstream>`
 - In C++26, `<inplace_vector>` provides a runtime subset of `std::inplace_vector`.
-  It supports default construction, iteration, element access, capacity queries,
-  `reserve`, `shrink_to_fit`, checked, fallible and unchecked insertion at the
-  back, `pop_back` and `clear`. The fallible operations return `std::optional<T&>`.
+  It supports default, count, fill, initializer-list, copy and move construction, iteration,
+  element access, capacity queries, both `resize` overloads, `reserve`, `shrink_to_fit`,
+  checked, fallible and unchecked insertion at the back, `pop_back`, `erase` and `clear`.
+  The fallible operations return `std::optional<T&>`.
+  The members `erase(position)` and `erase(first, last)` require a
+  Cpp17MoveAssignable element type. They return a mutable iterator to the
+  next surviving element or the new `end()`. An empty range leaves the
+  vector unchanged. A nonempty erasure invalidates iterators and references
+  at or after the erasure point. If assignment throws, earlier changes can
+  persist.
+  The non-member functions `std::erase(c, value)` and `std::erase_if(c, pred)`
+  return the number of elements removed and preserve the order of survivors.
+  The value can be a braced initializer or a different type comparable with
+  the elements. As with `std::remove`, if the value refers to an element of
+  `c`, moving survivors can change the value used in later comparisons.
+  Copy and move construction support elements that cannot be assigned.
+  A copy has independent storage and preserves the source. A moved-from
+  vector remains valid and need not be empty. If construction throws,
+  the destination destroys its completed elements. Some source elements
+  may already have been moved from.
+  At positive capacity, a vector of trivially copy-constructible elements
+  still has a trivial copy constructor. If moving those elements requires
+  a nontrivial constructor, `std::is_trivially_copyable_v` for the vector
+  can change from `true` to `false` with this support for move construction.
+  The explicit count constructor default-inserts elements. The fill constructor
+  copies the supplied value. For `using V = std::inplace_vector<int, 4>`, `V(3)`
+  contains three zeros and `V(3, 7)` contains three copies of `7`. Braces select
+  the initializer-list constructor, so `V{3}` contains one element and `V{3, 7}`
+  contains two. All three constructors throw `std::bad_alloc` if the requested
+  size exceeds capacity.
+  The iterator-pair constructor accepts two input iterators of the same type.
+  It constructs each element directly from the dereferenced iterator and
+  throws `std::bad_alloc` on overflow. For random-access iterators the
+  constructor checks the distance before reading elements. This requires
+  the distance to fit in the iterator's `difference_type`. For other iterator
+  categories it checks capacity as it goes, so overflow can leave part of
+  the input consumed.
+  The `std::from_range` constructor accepts an input range whose reference
+  type is implicitly convertible to the element type. If `std::ranges::size(rg)`
+  is a constant expression, a size above capacity is a compile-time error
+  ([LWG 4396](https://cplusplus.github.io/LWG/issue4396)). Otherwise, overflow
+  throws `std::bad_alloc`.
+  `append_range(rg)` accepts the same input ranges. If the range exceeds the
+  remaining capacity, it throws `std::bad_alloc` even for a fixed-size array.
+  This implementation destroys any elements appended before an exception
+  and restores the original size. Both operations can consume part of an
+  unsized range. Moves from the source are not undone.
+  `assign_range(rg)` replaces the elements from a non-overlapping input range.
+  The range must satisfy the same conversion and constant size requirements
+  as the `std::from_range` constructor. Each element must be constructible
+  from the dereferenced iterator, and `std::assignable_from<T&, std::ranges::range_reference_t<R>>`
+  must hold. Assignment invalidates references, pointers and iterators to the
+  old elements. Runtime overflow throws `std::bad_alloc`. An exception can
+  leave the vector partially updated and the input partially consumed.
+  `assign(n, value)` replaces the contents with `n` copies of an external value.
+  The value must not refer to an element of the vector. The element type must
+  be Cpp17CopyInsertable and Cpp17CopyAssignable. The operation invalidates
+  references, pointers and iterators to the old elements. Counts above capacity
+  throw `std::bad_alloc`. If a copy throws, earlier assignments can persist.
+  `assign(first, last)` replaces the contents from a valid pair of same-type
+  Cpp17InputIterators. Neither endpoint may refer into the destination. The
+  input elements must be implicitly convertible to `T`, and `T` must support
+  construction and assignment from `*first`. The operation invalidates
+  references, pointers and iterators to the old elements. Overflow throws
+  `std::bad_alloc`. As in the iterator-pair constructor, only random-access
+  iterators get an upfront length check. Failure can leave partial changes
+  and consume part of the input.
+  `assign(il)` copies the initializer list's const elements as if by
+  `assign(il.begin(), il.end())`. It invalidates references, pointers and
+  iterators to the old elements and throws `std::bad_alloc` on overflow.
+  `v.assign({2, 7})` stores `2` and `7`, while `v.assign(2, 7)` stores two
+  copies of `7`. The initializer-list assignment operator uses `assign(il)`
+  and returns a reference to the destination.
+  Copy and move assignment between vectors of the same type also return
+  the destination by reference. For nonzero capacity, the element must
+  support both construction and assignment from the corresponding source.
+  Copy assignment preserves the source. A moved-from vector remains valid
+  and need not be empty. If an element operation throws, earlier changes
+  and moves from the source can persist.
   For nonzero capacity, the experimental implementation requires a
-  cv-unqualified element type. Only trivial copy and move operations are
-  supported. A nontrivial move is rejected even when copying is trivial.
+  cv-unqualified element type. Copy and move construction require the
+  element to be constructible from `const T&` and `T&&`, respectively.
   Non-scalar elements require runtime initialization for nonzero capacity
   until `std::start_lifetime` is available. Zero capacity and simple scalar
   operations such as appending integers support constant evaluation.
-  Other constructors, range operations, positional insertion and erasure,
-  resizing, comparisons and swap are pending. The feature-test macros
-  remain undefined.
+  For bounded array elements such as `int[2]`, a vector with nonzero capacity
+  can be default-constructed, but `emplace_back()`, the count constructor and
+  `resize(n)` fail to compile even for a count of zero. These calls require
+  [array support in `std::construct_at`](https://github.com/llvm/llvm-project/issues/118335).
+  With zero capacity, `resize(0)` succeeds and `resize(1)` throws `std::bad_alloc`.
+  Positional insertion, comparisons and swap are pending.
+  The feature-test macros remain undefined.
 
 Additionally, assertion semantics are an experimental feature that can be used
 to customize the behavior of Hardening (see {ref}`here <assertion-semantics>`).

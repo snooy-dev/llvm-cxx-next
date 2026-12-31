@@ -2392,6 +2392,66 @@ TEST_F(FormatTest, RangeBasedForLoops) {
                "     aaaaaaaaaaaa.aaaaaaaaaaaa().aaaaaaaaa().a()) {\n}");
 }
 
+TEST_F(FormatTest, ExpansionStatements) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  Style.ColumnLimit = 40;
+  verifyFormat("template for (auto i :\n"
+               "              {1000, 2000, 3000, 4000,\n"
+               "               5000, 6000}) { // outer\n"
+               "  template for (auto &&j : values) {\n"
+               "    use(i, j);\n"
+               "  }\n"
+               "}",
+               Style);
+
+  Style.ColumnLimit = 80;
+  Style.PointerAlignment = FormatStyle::PAS_Left;
+  verifyFormat("template for (int *p = a, *q = b; auto v : values) {\n"
+               "  use(p, q, v);\n"
+               "}",
+               Style);
+
+  Style.AllowShortLoopsOnASingleLine = true;
+  Style.AllowShortCaseLabelsOnASingleLine = true;
+  verifyFormat("for (;;)\n"
+               "  template for (auto v : values) {\n"
+               "    use(v);\n"
+               "  }",
+               Style);
+  verifyFormat("switch (x) {\n"
+               "case 0:\n"
+               "  template for (auto v : values) {\n"
+               "    use(v);\n"
+               "  }\n"
+               "}",
+               Style);
+  Style.AllowShortBlocksOnASingleLine = FormatStyle::SBS_Always;
+  verifyFormat("template for (auto v : values) { use(v); }", Style);
+  Style.AllowShortLoopsOnASingleLine = false;
+  verifyFormat("template for (auto v : values) {\n"
+               "  use(v);\n"
+               "}",
+               Style);
+
+  Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  Style.RemoveBracesLLVM = true;
+  Style.RemoveSemicolon = true;
+  verifyFormat("template /*keep*/ for (auto v : {1, 2}) {\n"
+               "  use(v);\n"
+               "};",
+               Style);
+
+  Style.BreakBeforeBraces = FormatStyle::BS_Custom;
+  Style.BraceWrapping.AfterControlStatement = FormatStyle::BWACS_Always;
+  verifyFormat("template for (auto v : range())\n"
+               "{\n"
+               "  use(v);\n"
+               "}",
+               Style);
+}
+
 TEST_F(FormatTest, ForEachLoops) {
   FormatStyle Style = getLLVMStyle();
   EXPECT_EQ(Style.AllowShortBlocksOnASingleLine, FormatStyle::SBS_Never);
@@ -22982,6 +23042,11 @@ TEST_F(FormatTest, DoNotCrashOnInvalidInput) {
   verifyNoCrash(
       "#xxxx??x<xxxxxxx||??x<xxxxxxx and xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
   verifyNoCrash("a &alias & =");
+  verifyNoCrash("void f() requires ((a && b) {}");
+  verifyNoCrash("template <typename... T> int foo()\n"
+                "  requires ((C<T> && ... && ... && C<T> ) {\n"
+                "    return 42;\n"
+                "  }");
 }
 
 TEST_F(FormatTest, FormatsTableGenCode) {
@@ -23099,6 +23164,21 @@ TEST_F(FormatTest, StructuredBindings) {
   verifyFormat("auto &[ a, b ] = f();", Spaces);
   verifyFormat("auto const &&[ a, b ] = f();", Spaces);
   verifyFormat("auto const &[ a, b ] = f();", Spaces);
+}
+
+TEST_F(FormatTest, StructuredBindingPacks) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  verifyFormat("auto [... head, last] = f();", "auto[...head,last]=f();",
+               Style);
+  verifyFormat("auto [a, ... mid, b] = f();", "auto[a,...mid,b]=f();", Style);
+  verifyFormat("auto [first, ... tail] = f();", "auto[first,...tail]=f();",
+               Style);
+
+  Style.SpacesInSquareBrackets = true;
+  verifyFormat("auto [ ... head, last ] = f();", "auto[...head,last]=f();",
+               Style);
+  verifyFormat("auto &[ ... all ] = f();", "auto&[...all]=f();", Style);
 }
 
 TEST_F(FormatTest, FileAndCode) {

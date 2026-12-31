@@ -19,11 +19,12 @@
 //
 //       reference back();
 // const_reference back() const;
-// libc++ marks these as 'noexcept'
+// libc++ marks these as 'noexcept' (except 'at')
 
 #include "asan_testing.h"
 #include <deque>
 #include <cassert>
+#include <stdexcept>
 
 #include "min_allocator.h"
 #include "test_macros.h"
@@ -47,7 +48,54 @@ C make(int size, int start = 0) {
   return c;
 }
 
+TEST_CONSTEXPR_CXX26 bool test_at() {
+  typedef std::deque<int> C;
+  C d;
+  const C& c = d;
+  d.push_front(1);
+  d.push_back(2);
+  ASSERT_SAME_TYPE(decltype(d.at(0)), C::reference);
+  ASSERT_SAME_TYPE(decltype(c.at(0)), C::const_reference);
+  ASSERT_NOT_NOEXCEPT(d.at(0));
+  ASSERT_NOT_NOEXCEPT(c.at(0));
+  d.at(0) = 42;
+  assert(c.at(0) == 42);
+  assert(&d.at(1) == &c.back());
+  d.pop_front();
+  assert(c.at(0) == 2);
+  return true;
+}
+
+#ifndef TEST_HAS_NO_EXCEPTIONS
+template <class C>
+void test_out_of_range(C& c, typename C::size_type i) {
+  try {
+    TEST_IGNORE_NODISCARD c.at(i);
+    assert(false);
+  } catch (const std::out_of_range&) {
+  }
+}
+#endif
+
 int main(int, char**) {
+  assert(test_at());
+#if TEST_STD_VER >= 26
+  static_assert(test_at());
+#endif
+#ifndef TEST_HAS_NO_EXCEPTIONS
+  {
+    std::deque<int> d;
+    const std::deque<int>& c = d;
+    test_out_of_range(d, 0);
+    test_out_of_range(c, 0);
+    d.push_back(42);
+    test_out_of_range(d, d.size());
+    test_out_of_range(c, c.size());
+    test_out_of_range(d, d.size() + 1);
+    test_out_of_range(c, c.size() + 1);
+    assert(c.at(0) == 42);
+  }
+#endif
   {
     typedef std::deque<int> C;
     C c = make<std::deque<int> >(10);

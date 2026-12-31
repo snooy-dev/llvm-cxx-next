@@ -31,13 +31,25 @@ class ASTContext;
 class CharUnits;
 class Expr;
 class CallExpr;
+class CXXCatchStmt;
 class CXXRecordDecl;
+class CXXThrowExpr;
+class CXXTryStmt;
 class FunctionDecl;
 
 CharUnits GetAlignOfDynamicAlloc(const ASTContext &Ctx, QualType AllocType,
                                  DynAllocKind AllocKind);
 } // namespace clang
 using namespace clang;
+
+bool canEvaluateIntegerThrow(const LangOptions &LangOpts,
+                             const CXXThrowExpr *E);
+
+/// Find the first matching handler, including unsupported reference bindings.
+const CXXCatchStmt *FindIntegerExceptionHandler(const ASTContext &Ctx,
+                                                const CXXTryStmt *Try,
+                                                QualType Type);
+
 /// Values returned by __builtin_classify_type, chosen to match the values
 /// produced by GCC's builtin.
 enum class GCCTypeClass {
@@ -163,6 +175,10 @@ inline bool isOpaqueConstantCall(const CallExpr *E) {
 }
 
 bool isGlobalLValue(const ValueDecl *D, const Expr *E);
+
+bool canBindConstexprReferenceToLocal(const LangOptions &LangOpts,
+                                      const ValueDecl *InitializingDecl,
+                                      const ValueDecl *Base);
 
 /// Whether we can instantiate FD during constant evaluation
 bool FunctionDefinitionCanBeLazilyInstantiated(const FunctionDecl *FD);

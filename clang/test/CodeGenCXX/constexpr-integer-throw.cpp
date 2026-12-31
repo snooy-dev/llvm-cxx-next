@@ -1,0 +1,33 @@
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -fcxx-exceptions -fexceptions -emit-llvm -o - %s | FileCheck %s
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -fcxx-exceptions -fexceptions -fexperimental-new-constant-interpreter -emit-llvm -o - %s | FileCheck %s
+
+struct Guard {
+  int &state;
+  constexpr ~Guard() { ++state; }
+};
+
+constexpr int f(int x) {
+  int state = 0;
+  try {
+    Guard g{state};
+    if (x)
+      throw x;
+  } catch (int i) {
+    return i + state;
+  }
+  return state;
+}
+
+static_assert(f(42) == 43);
+static_assert(f(0) == 1);
+int call(int x) { return f(x); }
+
+// CHECK-LABEL: define linkonce_odr {{.*}} @_Z1fi(
+// CHECK: invoke void @__cxa_throw({{.*}}ptr @_ZTIi,
+// CHECK-NEXT: to label %{{.*}} unwind label %[[PAD:[a-zA-Z0-9.]+]]
+// CHECK: [[PAD]]:
+// CHECK: landingpad
+// CHECK: catch ptr @_ZTIi
+// CHECK: call void @_ZN5GuardD1Ev(
+// CHECK: call ptr @__cxa_begin_catch(
+// CHECK: call void @__cxa_end_catch()

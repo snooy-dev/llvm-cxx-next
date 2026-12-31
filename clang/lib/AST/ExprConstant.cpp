@@ -2087,6 +2087,40 @@ bool isGlobalLValue(const ValueDecl *D, const Expr *E) {
   llvm_unreachable("Unhandled stmt kind in switch with default?");
 }
 
+// An automatic object declared inside a GNU statement expression in the
+// initializer does not survive initialization, even in the same function.
+static bool declaresLocalObject(const Stmt *S, const VarDecl *Object) {
+  if (!S)
+    return false;
+  if (const auto *DS = dyn_cast<DeclStmt>(S))
+    if (llvm::is_contained(DS->decls(), Object))
+      return true;
+  return llvm::any_of(S->children(), [Object](const Stmt *Child) {
+    return declaresLocalObject(Child, Object);
+  });
+}
+
+bool canBindConstexprReferenceToLocal(const LangOptions &LangOpts,
+                                      const ValueDecl *InitializingDecl,
+                                      const ValueDecl *Base) {
+  if (!LangOpts.CPlusPlus26)
+    return false;
+
+  const auto *Ref = dyn_cast_if_present<VarDecl>(InitializingDecl);
+  const auto *Object = dyn_cast_if_present<VarDecl>(Base);
+  if (!Ref || !Ref->isConstexpr() || !Ref->getType()->isReferenceType() ||
+      !Ref->hasLocalStorage() || !Object || !Object->isConstexpr() ||
+      Object->getType()->isReferenceType() || !Object->hasLocalStorage())
+    return false;
+
+  // C++26 [expr.const.init] permits a reference to a constexpr-referenceable
+  // object. Ordinary block scopes share a DeclContext, but a lambda's call
+  // operator has its own.
+  const auto *FD = Ref->getDeclContext()->getEnclosingFunction();
+  return FD && FD == Object->getDeclContext()->getEnclosingFunction() &&
+         !declaresLocalObject(Ref->getInit(), Object);
+}
+
 static const ValueDecl *GetLValueBaseDecl(const LValue &LVal) {
   return LVal.Base.dyn_cast<const ValueDecl*>();
 }
@@ -2270,7 +2304,8 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
 static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
                                           QualType Type, const LValue &LVal,
                                           ConstantExprKind Kind,
-                                          CheckedTemporaries &CheckedTemps) {
+                                          CheckedTemporaries &CheckedTemps,
+                                          const ValueDecl *InitDecl = nullptr) {
   bool IsReferenceType = Type->isReferenceType();
 
   APValue::LValueBase Base = LVal.getLValueBase();
@@ -2313,10 +2348,12 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
     return false;
   }
 
-  // Check that the object is a global. Note that the fake 'this' object we
-  // manufacture when checking potential constant expressions is conservatively
-  // assumed to be global here.
-  if (!IsGlobalLValue(Base)) {
+  // A local created by a call during evaluation cannot outlive that call.
+  // The fake 'this' object used for potential constant expressions is
+  // conservatively assumed to be global here.
+  if (!IsGlobalLValue(Base) && (LVal.getLValueCallIndex() ||
+                                !canBindConstexprReferenceToLocal(
+                                    Info.getLangOpts(), InitDecl, BaseVD))) {
     if (Info.getLangOpts().CPlusPlus11) {
       Info.FFDiag(Loc, diag::note_constexpr_non_global, 1)
           << IsReferenceType << !Designator.Entries.empty() << !!BaseVD
@@ -2342,7 +2379,7 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
   }
   assert((Info.checkingPotentialConstantExpression() ||
           LVal.getLValueCallIndex() == 0) &&
-         "have call index for global lvalue");
+         "have call index for constant lvalue");
 
   if (LVal.allowConstexprUnknown()) {
     if (BaseVD) {
@@ -2609,8 +2646,12 @@ static bool CheckEvaluationResult(CheckEvaluationResultKind CERK,
       CERK == CheckEvaluationResultKind::ConstantExpression) {
     LValue LVal;
     LVal.setFrom(Info.Ctx, Value);
+    const ValueDecl *InitializingDecl =
+        &Value == Info.EvaluatingDeclValue
+            ? Info.EvaluatingDecl.dyn_cast<const ValueDecl *>()
+            : nullptr;
     return CheckLValueConstantExpression(Info, DiagLoc, Type, LVal, Kind,
-                                         CheckedTemps);
+                                         CheckedTemps, InitializingDecl);
   }
 
   if (Value.isMemberPointer() &&
@@ -4902,6 +4943,7 @@ static CompleteObject findCompleteObject(EvalInfo &Info, const Expr *E,
     // When binding to a reference, the variable does not need to be constexpr
     // or have constant initalization.
     if (AK != clang::AK_Dereference &&
+        !(LVal.allowConstexprUnknown() && VD->getLocalConstexprReferent()) &&
         !evaluateVarDeclInit(Info, E, VD, Frame, LVal.getLValueVersion(),
                              BaseVal))
       return CompleteObject();
@@ -5698,6 +5740,8 @@ enum EvalStmtResult {
   ESR_Failed,
   /// Hit a 'return' statement.
   ESR_Returned,
+  /// An exception is propagating out of the statement.
+  ESR_Thrown,
   /// Evaluation succeeded.
   ESR_Succeeded,
   /// Hit a 'continue' statement.
@@ -5826,13 +5870,19 @@ static bool EvaluateCond(EvalInfo &Info, const VarDecl *CondDecl,
 }
 
 namespace {
-/// A location where the result (returned value) of evaluating a
-/// statement should be stored.
+/// Results of statement evaluation within one function or statement expression.
 struct StmtResult {
   /// The APValue that should be filled in with the returned value.
   APValue &Value;
   /// The location containing the result, if any (used to support RVO).
   const LValue *Slot;
+
+  /// An exception must survive destruction of the scopes it exits.
+  struct ThrownInteger {
+    const CXXThrowExpr *Throw;
+    APSInt Value;
+  };
+  std::optional<ThrownInteger> Exception = std::nullopt;
 };
 
 struct TempVersionRAII {
@@ -5980,6 +6030,7 @@ static EvalStmtResult EvaluateSwitch(StmtResult &Result, EvalInfo &Info,
   case ESR_Continue:
   case ESR_Failed:
   case ESR_Returned:
+  case ESR_Thrown:
     return ESR;
   case ESR_CaseNotFound:
     // This can only happen if the switch case is nested within a statement
@@ -6003,6 +6054,29 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
     return false;
   }
   return true;
+}
+
+bool canEvaluateIntegerThrow(const LangOptions &LangOpts,
+                             const CXXThrowExpr *E) {
+  const Expr *Operand = E->getSubExpr();
+  return LangOpts.CPlusPlus26 && Operand && !Operand->isValueDependent() &&
+         Operand->getType()->isBuiltinType() &&
+         Operand->getType()->isIntegerType();
+}
+
+const CXXCatchStmt *FindIntegerExceptionHandler(const ASTContext &Ctx,
+                                                const CXXTryStmt *Try,
+                                                QualType Type) {
+  // [except.handle] Match in source order, ignoring top-level cv-qualifiers.
+  // A matching reference handler must not be skipped in favor of a later one.
+  for (unsigned I = 0; I != Try->getNumHandlers(); ++I) {
+    const CXXCatchStmt *Handler = Try->getHandler(I);
+    QualType Caught = Handler->getCaughtType();
+    if (Caught.isNull() ||
+        Ctx.hasSameUnqualifiedType(Caught.getNonReferenceType(), Type))
+      return Handler;
+  }
+  return nullptr;
 }
 
 // Evaluate a statement.
@@ -6138,6 +6212,19 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
   }
 
   switch (S->getStmtClass()) {
+  case Stmt::CXXThrowExprClass: {
+    const auto *Throw = cast<CXXThrowExpr>(S);
+    if (canEvaluateIntegerThrow(Info.getLangOpts(), Throw)) {
+      FullExpressionRAII Scope(Info);
+      APSInt Value;
+      if (!EvaluateInteger(Throw->getSubExpr(), Value, Info) ||
+          !Scope.destroy())
+        return ESR_Failed;
+      Result.Exception = StmtResult::ThrownInteger{Throw, std::move(Value)};
+      return ESR_Thrown;
+    }
+    [[fallthrough]];
+  }
   default:
     if (const Expr *E = dyn_cast<Expr>(S)) {
       if (E->isValueDependent()) {
@@ -6467,7 +6554,8 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
         return ESR;
       if (ESR != ESR_Continue) {
         // Succeeded here actually means we encountered a 'break'.
-        assert(ESR == ESR_Succeeded || ESR == ESR_Returned);
+        assert(ESR == ESR_Succeeded || ESR == ESR_Returned ||
+               ESR == ESR_Thrown);
         break;
       }
     }
@@ -6543,10 +6631,55 @@ static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
   case Stmt::CaseStmtClass:
   case Stmt::DefaultStmtClass:
     return EvaluateStmt(Result, Info, cast<SwitchCase>(S)->getSubStmt(), Case);
-  case Stmt::CXXTryStmtClass:
-    // Evaluate try blocks by evaluating all sub statements.
-    return EvaluateStmt(Result, Info, cast<CXXTryStmt>(S)->getTryBlock(), Case);
+  case Stmt::CXXTryStmtClass: {
+    const auto *Try = cast<CXXTryStmt>(S);
+    EvalStmtResult ESR = EvaluateStmt(Result, Info, Try->getTryBlock(), Case);
+    if (ESR != ESR_Thrown)
+      return ESR;
+
+    const CXXThrowExpr *Throw = Result.Exception->Throw;
+    const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
+        Info.Ctx, Try, Throw->getSubExpr()->getType());
+    if (!Handler)
+      return ESR_Thrown;
+
+    // Constructor and destructor function-try-blocks have special destruction
+    // and implicit rethrow rules that we don't model yet.
+    const FunctionDecl *FD = Info.CurrentCall->Callee;
+    if (isa_and_nonnull<CXXConstructorDecl, CXXDestructorDecl>(FD) &&
+        FD->getBody() == Try) {
+      Info.FFDiag(Throw);
+      return ESR_Failed;
+    }
+
+    BlockScopeRAII Scope(Info);
+    if (const VarDecl *VD = Handler->getExceptionDecl()) {
+      if (VD->getType()->isReferenceType()) {
+        Info.FFDiag(Throw);
+        return ESR_Failed;
+      }
+      LValue Object;
+      APValue &Param = Info.CurrentCall->createTemporary(
+          VD, VD->getType(), ScopeKind::Block, Object);
+      Param = APValue(std::move(Result.Exception->Value));
+    }
+    Result.Exception.reset();
+    ESR = EvaluateStmt(Result, Info, Handler->getHandlerBlock());
+    if (ESR != ESR_Failed && !Scope.destroy())
+      return ESR_Failed;
+    return ESR;
   }
+  }
+}
+
+static EvalStmtResult EvaluateFunctionBody(StmtResult &Result, EvalInfo &Info,
+                                           const Stmt *Body) {
+  EvalStmtResult ESR = EvaluateStmt(Result, Info, Body);
+  if (ESR != ESR_Thrown)
+    return ESR;
+  // Propagation across calls is not supported yet.
+  Info.FFDiag(Result.Exception->Throw, diag::note_constexpr_uncaught_exception);
+  return ESR_Failed;
 }
 
 /// CheckTrivialDefaultConstructor - Check whether a constructor is a trivial
@@ -7339,7 +7472,7 @@ static bool HandleFunctionCall(SourceLocation CallLoc,
   }
 
   StmtResult Ret = {Result, ResultSlot};
-  EvalStmtResult ESR = EvaluateStmt(Ret, Info, Body);
+  EvalStmtResult ESR = EvaluateFunctionBody(Ret, Info, Body);
   if (ESR == ESR_Succeeded) {
     if (Callee->getReturnType()->isVoidType())
       return true;
@@ -7409,7 +7542,7 @@ static bool HandleConstructorCall(const Expr *E, const LValue &This,
           !InitScope.destroy())
         return false;
     }
-    return EvaluateStmt(Ret, Info, Definition->getBody()) != ESR_Failed;
+    return EvaluateFunctionBody(Ret, Info, Definition->getBody()) != ESR_Failed;
   }
 
   // For a trivial copy or move constructor, perform an APValue copy. This is
@@ -7598,7 +7731,7 @@ static bool HandleConstructorCall(const Expr *E, const LValue &This,
   EvalObj.finishedConstructingFields();
 
   return Success &&
-         EvaluateStmt(Ret, Info, Definition->getBody()) != ESR_Failed &&
+         EvaluateFunctionBody(Ret, Info, Definition->getBody()) != ESR_Failed &&
          LifetimeExtendedScope.destroy();
 }
 
@@ -7733,7 +7866,7 @@ static bool HandleDestructionImpl(EvalInfo &Info, SourceRange CallRange,
   // wasteful.
   APValue RetVal;
   StmtResult Ret = {RetVal, nullptr};
-  if (EvaluateStmt(Ret, Info, Definition->getBody()) == ESR_Failed)
+  if (EvaluateFunctionBody(Ret, Info, Definition->getBody()) == ESR_Failed)
     return false;
 
   // A union destructor does not implicitly destroy its members.
@@ -9776,8 +9909,15 @@ bool LValueExprEvaluator::VisitDeclRefExpr(const DeclRefExpr *E) {
   if (isa<FunctionDecl, MSGuidDecl, TemplateParamObjectDecl,
           UnnamedGlobalConstantDecl>(D))
     return Success(cast<ValueDecl>(D));
-  if (const VarDecl *VD = dyn_cast<VarDecl>(D))
+  if (const VarDecl *VD = dyn_cast<VarDecl>(D)) {
+    if (E->refersToEnclosingVariableOrCapture() &&
+        VD->getLocalConstexprReferent()) {
+      Result.set(VD);
+      Result.AllowConstexprUnknown = true;
+      return true;
+    }
     return VisitVarDecl(E, VD);
+  }
   if (const BindingDecl *BD = dyn_cast<BindingDecl>(D))
     return Visit(BD->getBinding());
   return Error(E);

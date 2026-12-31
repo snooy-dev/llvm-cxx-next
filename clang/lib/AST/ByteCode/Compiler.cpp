@@ -18,6 +18,7 @@
 #include "Program.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
@@ -484,11 +485,11 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *E) {
         bool IsReference = D->getType()->isReferenceType();
 
         if (!IsReference) {
-          if (Context::shouldBeGloballyIndexed(D)) {
+          if (auto It = Locals.find(D); It != Locals.end()) {
+            return this->emitGetLocal(*SubExprT, It->second.Offset, E);
+          } else if (Context::shouldBeGloballyIndexed(D)) {
             if (auto GlobalIndex = P.getGlobal(D))
               return this->emitGetGlobal(*SubExprT, *GlobalIndex, E);
-          } else if (auto It = Locals.find(D); It != Locals.end()) {
-            return this->emitGetLocal(*SubExprT, It->second.Offset, E);
           } else if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
             if (auto It = this->Params.find(PVD); It != this->Params.end()) {
               return this->emitGetParam(*SubExprT, It->second.Index, E);
@@ -5754,7 +5755,16 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
   if (Init && Init->isValueDependent())
     return false;
 
-  if (Context::shouldBeGloballyIndexed(VD)) {
+  // A local constexpr reference can bind to an automatic object in C++26.
+  // Reuse the constant initializer, but give each call its own storage so
+  // references to the object expire when its scope ends.
+  const APValue *LocalValue = nullptr;
+  if (!Toplevel && CompilingFunction && Ctx.getLangOpts().CPlusPlus26 &&
+      VD->hasLocalStorage() && VD->isConstexpr() &&
+      VD->hasConstantInitialization())
+    LocalValue = VD->evaluateValue();
+
+  if (!LocalValue && Context::shouldBeGloballyIndexed(VD)) {
     auto checkDecl = [&]() -> bool {
       bool NeedsOp = !Toplevel && VD->isLocalVarDecl() && VD->isStaticLocal();
       return !NeedsOp || this->emitCheckDecl(VD, VD);
@@ -5822,7 +5832,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
         return false;
       return this->emitSetLocal(*VarT, Offset, VD) && Scope.destroyLocals();
     }
-    if (!this->visit(Init))
+    if (LocalValue) {
+      OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/false,
+                                 /*NewInitializing=*/false, /*ToLValue=*/false);
+      if (!this->visitAPValue(*LocalValue, *VarT, Init))
+        return false;
+    } else if (!this->visit(Init))
       return false;
 
     if (VarTy->isReferenceType()) {
@@ -5847,6 +5862,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
     return true;
   if (!this->emitGetPtrLocal(Local->Offset, Init))
     return false;
+  if (LocalValue) {
+    OptionScope<Emitter> Scope(this, /*NewDiscardResult=*/false,
+                               /*NewInitializing=*/true, /*ToLValue=*/false);
+    return this->visitAPValueInitializer(*LocalValue, Init, VarTy) &&
+           this->emitFinishInitPop(Init);
+  }
   return this->visitInitializerPop(Init);
 }
 
@@ -6108,6 +6129,12 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
         }
       }
     }
+
+    // For non-array objects the one-past position is stored separately from
+    // the path, which still designates the object itself.
+    if (Val.isLValueOnePastTheEnd() &&
+        (!this->emitConstUint8(1, Info) || !this->emitAddOffsetUint8(Info)))
+      return false;
 
     if (isPtrType(ValType))
       return true;
@@ -6863,6 +6890,8 @@ template <class Emitter> bool Compiler<Emitter>::visitStmt(const Stmt *S) {
     return visitAttributedStmt(cast<AttributedStmt>(S));
   case Stmt::CXXTryStmtClass:
     return visitCXXTryStmt(cast<CXXTryStmt>(S));
+  case Stmt::CXXThrowExprClass:
+    return visitThrowStmt(cast<CXXThrowExpr>(S));
   case Stmt::NullStmtClass:
     return true;
   // Always invalid statements.
@@ -7571,10 +7600,92 @@ bool Compiler<Emitter>::visitAttributedStmt(const AttributedStmt *S) {
   return true;
 }
 
+template <class Emitter> struct Compiler<Emitter>::TryScope {
+  const CXXTryStmt *Try;
+  VariableScope<Emitter> *OuterScope;
+  TryScope *Parent;
+  llvm::SmallMapVector<const CXXCatchStmt *, uint32_t, 2> Handlers;
+};
+
+template <class Emitter>
+bool Compiler<Emitter>::visitThrowStmt(const CXXThrowExpr *E) {
+  // Only jump from a standalone throw. In a statement expression, the
+  // enclosing expression may have left other operands on the stack.
+  if (!CompilingFunction || InStmtExpr ||
+      !canEvaluateIntegerThrow(Ctx.getLangOpts(), E))
+    return this->discard(E);
+
+  const Expr *Operand = E->getSubExpr();
+  for (TryScope *T = CurrentTry; T; T = T->Parent) {
+    const CXXCatchStmt *Handler = FindIntegerExceptionHandler(
+        Ctx.getASTContext(), T->Try, Operand->getType());
+    if (!Handler)
+      continue;
+
+    // A constructor or destructor function-try-block implicitly rethrows
+    // on reaching the end of a handler.
+    if (isa<CXXConstructorDecl, CXXDestructorDecl>(CompilingFunction) &&
+        CompilingFunction->getBody() == T->Try)
+      return this->discard(E);
+
+    if (const VarDecl *VD = Handler->getExceptionDecl();
+        VD && VD->getType()->isReferenceType())
+      return this->discard(E);
+
+    // Carry the value across scope cleanup on the operand stack. A catch-all
+    // can be reached from throws of different types and needs no value.
+    if (!this->visit(Operand))
+      return false;
+    if (!Handler->getExceptionDecl() &&
+        !this->emitPop(classifyPrim(Operand), E))
+      return false;
+    for (auto *C = VarScope; C != T->OuterScope; C = C->getParent())
+      if (!C->destroyLocals(E))
+        return false;
+
+    auto [It, Inserted] = T->Handlers.try_emplace(Handler);
+    if (Inserted)
+      It->second = this->getLabel();
+    return this->jump(It->second, E);
+  }
+
+  return this->discard(Operand) && this->emitUncaughtException(E);
+}
+
 template <class Emitter>
 bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
-  // Ignore all handlers.
-  return this->visitStmt(S->getTryBlock());
+  if (!Ctx.getLangOpts().CPlusPlus26)
+    return this->visitStmt(S->getTryBlock());
+
+  TryScope T{S, VarScope, CurrentTry, {}};
+  {
+    llvm::SaveAndRestore ActiveTry(CurrentTry, &T);
+    if (!this->visitStmt(S->getTryBlock()))
+      return false;
+  }
+
+  if (T.Handlers.empty())
+    return true;
+
+  uint32_t EndLabel = this->getLabel();
+  for (auto [Handler, Label] : T.Handlers) {
+    if (!this->jump(EndLabel, S))
+      return false;
+    this->emitLabel(Label);
+    LocalScope<Emitter> Scope(this);
+    if (const VarDecl *VD = Handler->getExceptionDecl()) {
+      QualType Ty = VD->getType();
+      PrimType PT = classifyPrim(Ty);
+      unsigned Offset = this->allocateLocalPrimitive(
+          VD, PT, Ty.isConstQualified(), Ty.isVolatileQualified());
+      if (!this->emitSetLocal(PT, Offset, VD))
+        return false;
+    }
+    if (!this->visitStmt(Handler->getHandlerBlock()) || !Scope.destroyLocals())
+      return false;
+  }
+  this->emitLabel(EndLabel);
+  return true;
 }
 
 /// template for (auto x : {1, 2}) {}
@@ -7590,7 +7701,7 @@ bool Compiler<Emitter>::visitCXXExpansionStmtInstantiation(
   LocalScope<Emitter> WholeLoopScope(this, ScopeKind::Block);
 
   for (const Stmt *PreambleStmt : S->getPreambleStmts()) {
-    if (!this->visitDeclStmt(cast<DeclStmt>(PreambleStmt), true))
+    if (!this->visitStmt(PreambleStmt))
       return false;
   }
 
@@ -8637,8 +8748,16 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
     }
     return this->emitGetPtrLocal(Offset, E) && maybePopPtr();
   }
-  // Global variables.
-  if (auto GlobalIndex = P.getGlobal(D)) {
+  // The global index also contains local constexpr variables. An odr-use of
+  // a captured object needs the enclosing invocation's storage in C++26.
+  const auto *DRE = dyn_cast_if_present<DeclRefExpr>(E);
+  const auto *VD = dyn_cast<VarDecl>(D);
+  bool IsCapturedLocalRef = DRE && DRE->refersToEnclosingVariableOrCapture() &&
+                            VD && VD->getLocalConstexprReferent();
+  bool UseCapture = Ctx.getLangOpts().CPlusPlus26 && DRE &&
+                    !DRE->isNonOdrUse() && this->hasLambdaCapture(D);
+  if (auto GlobalIndex = P.getGlobal(D);
+      GlobalIndex && !IsCapturedLocalRef && !UseCapture) {
     if (IsReference) {
       if (!Ctx.getLangOpts().CPlusPlus11)
         return this->emitGetGlobal(classifyPrim(E), *GlobalIndex, E);
@@ -8687,10 +8806,11 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
     }
   }
 
-  if (const auto *DRE = dyn_cast_if_present<DeclRefExpr>(E);
-      DRE && DRE->refersToEnclosingVariableOrCapture()) {
-    if (const auto *VD = dyn_cast<VarDecl>(D); VD && VD->isInitCapture())
+  if (DRE && DRE->refersToEnclosingVariableOrCapture() && VD) {
+    if (VD->isInitCapture())
       return revisit(VD);
+    if (IsCapturedLocalRef)
+      return DiscardResult || this->emitDummyPtr(D, E, /*CU=*/true);
   }
 
   if (const auto *BD = dyn_cast<BindingDecl>(D))
@@ -8705,7 +8825,6 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
 
   // Try to lazily visit (or emit dummy pointers for) declarations
   // we haven't seen yet.
-  const auto *VD = dyn_cast<VarDecl>(D);
   if (!VD)
     return this->emitError(E);
 

@@ -2814,7 +2814,10 @@ static StmtResult RebuildForRangeWithDereference(Sema &SemaRef, Scope *S,
 
 void Sema::ApplyForRangeOrExpansionStatementLifetimeExtension(
     VarDecl *RangeVar, ArrayRef<MaterializeTemporaryExpr *> Temporaries) {
-  if (Temporaries.empty())
+  // C++26 [class.temporary]p9 (CWG 3140) extends temporaries only if the
+  // expansion-initializer initializes a reference. An iterating expansion
+  // can deduce a non-reference type for its decltype(auto) range.
+  if (Temporaries.empty() || !RangeVar->getType()->isReferenceType())
     return;
 
   InitializedEntity Entity = InitializedEntity::InitializeVariable(RangeVar);
@@ -2844,7 +2847,10 @@ Sema::ForRangeBeginEndInfo Sema::BuildCXXForRangeBeginEndVars(
     return {};
 
   QualType AutoType = Context.getAutoDeductType();
-  Expr *Range = RangeVar->getInit();
+  // The distance calculation for an iterating expansion statement passes
+  // the range by reference to an implicit function.
+  Expr *Range =
+      isa<ParmVarDecl>(RangeVar) ? BeginRangeRef.get() : RangeVar->getInit();
   if (!Range)
     return {};
   QualType RangeType = Range->getType();
@@ -2862,8 +2868,10 @@ Sema::ForRangeBeginEndInfo Sema::BuildCXXForRangeBeginEndVars(
     EndName = PP.getIdentifierInfo(std::string("__end") + DepthStr);
   VarDecl *BeginVar =
       BuildForRangeVarDecl(ColonLoc, AutoType, BeginName, IsConstexpr);
+  // [stmt.expand] only declares 'end' in the distance calculation, where
+  // it is a mutable local even for a constexpr expansion variable.
   VarDecl *EndVar =
-      BuildForRangeVarDecl(ColonLoc, AutoType, EndName, IsConstexpr);
+      BuildForRangeVarDecl(ColonLoc, AutoType, EndName, /*IsConstexpr=*/false);
 
   // Build begin-expr and end-expr and attach to __begin and __end variables.
   ExprResult BeginExpr, EndExpr;
