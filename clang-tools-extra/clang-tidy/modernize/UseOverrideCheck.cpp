@@ -12,6 +12,7 @@
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/Preprocessor.h"
+#include "llvm/ADT/SmallPtrSet.h"
 
 using namespace clang::ast_matchers;
 
@@ -104,6 +105,54 @@ static ArrayRef<Token> consumeGroup(ArrayRef<Token> &Tokens,
   return {};
 }
 
+static bool hasSafeAttributeArgs(const MacroInfo &Macro, ArrayRef<Token> Args,
+                                 SourceLocation Loc, Preprocessor &PP) {
+  // In [[]] TYPE(X), substitution can change where the call to TYPE ends.
+  ArrayRef<Token> Body = Macro.tokens();
+  bool Forwards = false;
+  while (!Body.empty()) {
+    if (Body.front().is(tok::l_square)) {
+      if (consumeGroup(Body, tok::l_square, tok::r_square).empty())
+        return false;
+      continue;
+    }
+    const Token &Tok = Body.consume_front();
+    if (Tok.is(tok::hashhash))
+      return false;
+    Forwards |= Macro.getParameterNum(Tok.getIdentifierInfo()) >= 0;
+  }
+  if (!Forwards)
+    return true;
+
+  // [cpp.subst] expands arguments before the inner call is parsed. Even a
+  // replacement list with as many ')' as '(' can close that call early.
+  llvm::SmallPtrSet<const MacroInfo *, 8> Seen;
+  SmallVector<ArrayRef<Token>, 8> Worklist = {Args};
+  while (!Worklist.empty()) {
+    unsigned Depth = 0;
+    for (const Token &Tok : Worklist.pop_back_val()) {
+      if (Tok.is(tok::l_paren))
+        ++Depth;
+      else if (Tok.is(tok::r_paren)) {
+        if (!Depth)
+          return false;
+        --Depth;
+      } else if (Tok.is(tok::hashhash)) {
+        // Pasting can name a macro that is absent from the replacement list.
+        return false;
+      } else if (const IdentifierInfo *II = Tok.getIdentifierInfo()) {
+        const MacroInfo *MI =
+            PP.getMacroDefinitionAtLoc(II, Loc).getMacroInfo();
+        if (MI && Seen.insert(MI).second)
+          Worklist.push_back(MI->tokens());
+      }
+    }
+    if (Depth)
+      return false;
+  }
+  return true;
+}
+
 // TypeLoc can end before the function type attributes in [dcl.fct].
 // They precede 'override', unlike GNU attributes and the deleted body.
 static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
@@ -152,6 +201,7 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
       Body = MI->tokens();
     }
     const MacroInfo *BodyOwner = MI;
+    ArrayRef<Token> MacroArgs;
     SourceLocation MacroEnd = Name.getEndLoc();
     if (MI->isFunctionLike()) {
       if (Active.size() != Depth &&
@@ -166,6 +216,8 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
           Body.front().getIdentifierInfo() == MI->params().front()) {
         Body = Args.drop_front().drop_back();
         BodyOwner = Owner;
+      } else {
+        MacroArgs = Args;
       }
     }
     // [cpp.subst] expands arguments before rescanning the replacement list.
@@ -183,8 +235,11 @@ static SourceLocation skipAttributes(ArrayRef<Token> &Tokens,
         return {};
       break;
     }
-    if (AttrEnd != Loc)
+    if (AttrEnd != Loc) {
+      if (!MacroArgs.empty() && !hasSafeAttributeArgs(*MI, MacroArgs, Loc, PP))
+        return {};
       End = MacroEnd;
+    }
     Tokens = Rest;
   }
   return End;
