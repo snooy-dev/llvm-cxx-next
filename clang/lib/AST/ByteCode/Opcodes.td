@@ -938,10 +938,10 @@ def Flip : SuccessOpcode {
 
 // [] -> []
 def Invalid : Opcode {}
-def UncaughtException : Opcode {}
 def TryCall : Opcode { let Args = [ArgFunction, ArgTryBlocks]; }
-def PropagateException : Opcode { let Args = [ArgExpr]; }
-def NoActiveException : Opcode {}
+def PropagateException : Opcode { let Args = [ArgDesc, ArgTryBlocks]; }
+def BeginCatch : SuccessOpcode { let Args = [ArgBool]; }
+def EndCatch : SuccessOpcode {}
 def Unsupported : Opcode {}
 def Error : Opcode {
   let NeedsOpPC = 0;
