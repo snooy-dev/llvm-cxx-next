@@ -22,6 +22,9 @@
 
 #include "test_macros.h"
 #include "min_allocator.h"
+#if TEST_STD_VER >= 11
+#  include "sized_allocator.h"
+#endif
 
 template <class Iter>
 TEST_CONSTEXPR_CXX26 void test_offsets(Iter first, Iter last, int initial, int step) {
@@ -151,6 +154,15 @@ TEST_CONSTEXPR_CXX26 bool test() {
     }
     assert(pos == c.begin());
     assert(c.crend().base() == c.begin());
+
+    // The distance fits in a signed char, but adding the initial block offset does not.
+    std::deque<Element, sized_allocator<Element, std::size_t, signed char>> narrow;
+    narrow.push_front(Element{0, {}});
+    for (int i = 1; i < 127; ++i)
+      narrow.push_back(Element{i, {}});
+    assert(narrow.end() - narrow.begin() == 127);
+    test_offsets(narrow.begin(), narrow.end(), 0, 1);
+    test_offsets(narrow.crbegin(), narrow.crend(), 126, -1);
   }
   {
     typedef std::deque<int, min_allocator<int>> C;
