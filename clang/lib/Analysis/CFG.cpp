@@ -3429,8 +3429,10 @@ CFGBlock *CFGBuilder::VisitReturnStmt(Stmt *S) {
   //       block will be able to report such dead blocks.
   assert(isa<ReturnStmt>(S) || isa<CoreturnStmt>(S));
 
-  // Create the new block.
+  // Conditional cleanups can move Block to a decision point. Keep the
+  // tail of the cleanup sequence for the edge to the function exit.
   Block = createBlock(false);
+  CFGBlock *CleanupTail = Block;
 
   addAutomaticObjHandling(ScopePos, LocalScope::const_iterator(), S);
 
@@ -3439,13 +3441,15 @@ CFGBlock *CFGBuilder::VisitReturnStmt(Stmt *S) {
         ConstructionContextLayer::create(cfg->getBumpVectorContext(), R),
         R->getRetValue());
 
-  // If the one of the destructors does not return, we already have the Exit
-  // block as a successor.
-  if (!Block->hasNoReturnElement())
-    addSuccessor(Block, &cfg->getExit());
-
-  // Add the return statement to the block.
-  appendStmt(Block, S);
+  // A noreturn destructor already has an edge to the exit. Otherwise the
+  // exit predecessor must contain the return for fallthrough analysis.
+  // Visit the operand below at the entry to the cleanups, before destruction.
+  if (Block->hasNoReturnElement()) {
+    appendStmt(Block, S);
+  } else {
+    addSuccessor(CleanupTail, &cfg->getExit());
+    appendStmt(CleanupTail, S);
+  }
 
   // Visit children
   if (ReturnStmt *RS = dyn_cast<ReturnStmt>(S)) {
