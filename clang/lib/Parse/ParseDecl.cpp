@@ -4633,7 +4633,7 @@ void Parser::ParseDeclarationSpecifiers(
       continue;
 
     case tok::annot_pack_indexing_type:
-      ParsePackIndexingType(DS);
+      DS.SetRangeEnd(ParsePackIndexingType(DS));
       continue;
 
     case tok::annot_pragma_pack:

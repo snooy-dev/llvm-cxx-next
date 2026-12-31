@@ -349,6 +349,20 @@ bool CursorVisitor::visitDeclsFromFileRegion(FileID File, unsigned Offset,
 
   assert(!Decls.empty());
 
+  // File region lookup keeps only the last declaration before the region.
+  // An instantiation can hide the written template at the same location.
+  if (auto *FD = dyn_cast<FunctionDecl>(Decls.front());
+      FD && FD->isTemplateInstantiation()) {
+    if (auto *Template = FD->getPrimaryTemplate()) {
+      for (auto *Redecl : Template->redecls()) {
+        if (Redecl->getLocation() == FD->getLocation()) {
+          Decls.front() = Redecl;
+          break;
+        }
+      }
+    }
+  }
+
   bool VisitedAtLeastOnce = false;
   DeclContext *CurDC = nullptr;
   SmallVectorImpl<Decl *>::iterator DIt = Decls.begin();

@@ -225,30 +225,42 @@ uninitialized_copy_n(InputIterator ifirst, iter_difference_t<InputIterator> n, O
 
 }
 
-template <class ForwardIterator, class T>
-void uninitialized_fill(ForwardIterator first, ForwardIterator last, const T& x);
+template <class ForwardIterator, class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
+constexpr void uninitialized_fill(ForwardIterator first, ForwardIterator last, const T& x); // constexpr since C++26
+
+template <class ExecutionPolicy, class ForwardIterator,
+          class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
+void uninitialized_fill(ExecutionPolicy&& exec, ForwardIterator first, ForwardIterator last, const T& x); // since C++17
 
 namespace ranges {
 
-template <nothrow-forward-iterator ForwardIterator, nothrow-sentinel-for<ForwardIterator> Sentinel, class T>
+template <nothrow-forward-iterator ForwardIterator, nothrow-sentinel-for<ForwardIterator> Sentinel,
+          class T = iter_value_t<ForwardIterator>> // default since C++26
   requires constructible_from<iter_value_t<ForwardIterator>, const T&>
-ForwardIterator uninitialized_fill(ForwardIterator first, Sentinel last, const T& x); // since C++20
+constexpr ForwardIterator // since C++20, constexpr since C++26
+uninitialized_fill(ForwardIterator first, Sentinel last, const T& x);
 
-template <nothrow-forward-range ForwardRange, class T>
+template <nothrow-forward-range ForwardRange, class T = range_value_t<ForwardRange>> // default since C++26
   requires constructible_from<range_value_t<ForwardRange>, const T&>
-borrowed_iterator_t<ForwardRange> uninitialized_fill(ForwardRange&& range, const T& x); // since C++20
+constexpr borrowed_iterator_t<ForwardRange> // since C++20, constexpr since C++26
+uninitialized_fill(ForwardRange&& range, const T& x);
 
 }
 
-template <class ForwardIterator, class Size, class T>
-ForwardIterator
+template <class ForwardIterator, class Size, class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
+constexpr ForwardIterator // constexpr since C++26
 uninitialized_fill_n(ForwardIterator first, Size n, const T& x);
+
+template <class ExecutionPolicy, class ForwardIterator, class Size,
+          class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
+ForwardIterator uninitialized_fill_n(ExecutionPolicy&& exec, ForwardIterator first, Size n, const T& x); // since C++17
 
 namespace ranges {
 
-template <nothrow-forward-iterator ForwardIterator, class T>
+template <nothrow-forward-iterator ForwardIterator, class T = iter_value_t<ForwardIterator>> // default since C++26
   requires constructible_from<iter_value_t<ForwardIterator>, const T&>
-ForwardIterator uninitialized_fill_n(ForwardIterator first, iter_difference_t<ForwardIterator> n); // since C++20
+constexpr ForwardIterator // since C++20, constexpr since C++26
+uninitialized_fill_n(ForwardIterator first, iter_difference_t<ForwardIterator> n, const T& x);
 
 }
 

@@ -1397,7 +1397,7 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
 
   if (Tok.is(tok::annot_pack_indexing_type)) {
     DeclSpec DS(AttrFactory);
-    ParsePackIndexingType(DS);
+    EndLocation = ParsePackIndexingType(DS);
     Declarator DeclaratorInfo(DS, ParsedAttributesView::none(),
                               DeclaratorContext::TypeName);
     return Actions.ActOnTypeName(DeclaratorInfo);
