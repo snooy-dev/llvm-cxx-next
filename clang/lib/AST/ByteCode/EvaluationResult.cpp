@@ -362,19 +362,14 @@ static bool lval(InterpState &S, const ASTContext &Ctx, const Pointer &Ptr,
 
   // An opaque pointer can identify an object outside this evaluation, such
   // as a by-value parameter, without providing its value.
-  if (isConstexprReferenceableLocal(S.getLangOpts(), InitializingDecl,
+  bool IsLocal =
+      isConstexprReferenceableLocal(S.getLangOpts(), InitializingDecl,
                                     BaseVD) &&
       !Ptr.isConstexprUnknown() &&
       (Ptr.isOpaquePointer() ||
        (Ptr.isLive() && (Ptr.block()->isGlobal() ||
-                         !S.lifetimeStartedInEvaluation(Ptr.block()))))) {
-    if (IsReferenceType && Ptr.isOnePastEnd()) {
-      S.FFDiag(Info, diag::note_constexpr_past_end, 1)
-          << IsSubObj << true << BaseVD;
-      S.Note(BaseVD->getLocation(), diag::note_declared_at);
-      return false;
-    }
-  } else if (!isGlobalLValue(Ptr)) {
+                         !S.lifetimeStartedInEvaluation(Ptr.block()))));
+  if (!IsLocal && !isGlobalLValue(Ptr)) {
     if (S.getLangOpts().CPlusPlus11) {
       S.FFDiag(Info, diag::note_constexpr_non_global, 1)
           << IsReferenceType << IsSubObj << !!BaseVD << BaseVD;
@@ -397,6 +392,14 @@ static bool lval(InterpState &S, const ASTContext &Ctx, const Pointer &Ptr,
     } else {
       S.FFDiag(Info);
     }
+    return false;
+  }
+
+  if (IsReferenceType && S.inConstantContext() && Ptr.isOnePastEnd()) {
+    S.FFDiag(Info, diag::note_constexpr_past_end, 1)
+        << IsSubObj << !!BaseVD << BaseVD;
+    if (BaseVD)
+      S.Note(BaseVD->getLocation(), diag::note_declared_at);
     return false;
   }
 

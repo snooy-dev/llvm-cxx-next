@@ -85,6 +85,17 @@ constexpr bool whole_array() {
 }
 static_assert(whole_array());
 
+constexpr bool array_rows() {
+  int a[2][3]{};
+  constexpr auto whole = &a + 1;
+  constexpr auto rows = a + 2;
+  static_assert(whole - &a == 1 && rows - a == 2);
+  static_assert(&whole[-1] == &a && &rows[-1] == &a[1]);
+  rows[-1][2] = 6;
+  return whole[-1][1][2] == 6;
+}
+static_assert(array_rows());
+
 void array_bounds() {
   int a[2]; // expected-note {{declared here}}
   constexpr auto p = &a + 1;
@@ -93,9 +104,19 @@ void array_bounds() {
   constexpr auto &bad = (&a)[1];
   // expected-error@-1 {{constexpr variable 'bad' must be initialized by a constant expression}}
   // expected-note@-2 {{dereferenced pointer past the end of 'a' is not a constant expression}}
+  constexpr auto subobject = &p[0][0];
+  // expected-error@-1 {{constexpr variable 'subobject' must be initialized by a constant expression}}
+  // expected-note@-2 {{cannot access array element of pointer past the end of object}}
   constexpr auto beyond = &(&a)[2];
   // expected-error@-1 {{constexpr variable 'beyond' must be initialized by a constant expression}}
   // expected-note@-2 {{cannot refer to element 2 of non-array object in a constant expression}}
+
+  static constexpr int s[] = {1, 2}; // expected-note {{declared here}}
+  constexpr auto end = &s + 1;
+  static_assert(end - &s == 1 && &end[-1] == &s);
+  constexpr auto &invalid = *end;
+  // expected-error@-1 {{constexpr variable 'invalid' must be initialized by a constant expression}}
+  // expected-note@-2 {{dereferenced pointer past the end of 's' is not a constant expression}}
 }
 
 void invalid(int n, int &arg) { // expected-note {{declared here}} bc-note {{declared here}}

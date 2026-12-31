@@ -35,6 +35,9 @@ inline llvm::raw_ostream &operator<<(llvm::raw_ostream &OS, const Pointer &P);
 
 struct PtrView {
   static constexpr unsigned PastEndMark = ~0u;
+  // &a + 1 and a + N have the same address for an array of N elements.
+  // Only a + N expands back to element index N.
+  static constexpr uint64_t ArrayPastEndMark = ~uint64_t(0);
 
   Block *Pointee;
   unsigned Base;
@@ -43,7 +46,10 @@ struct PtrView {
   bool isZero() const { return !Pointee; }
   bool isLive() const { return Pointee && !Pointee->isDead(); }
   bool isActive() const { return isRoot() || getInlineDesc()->IsActive; }
-  bool isArrayRoot() const { return inArray() && Offset == Base; }
+  bool isArrayPastEnd() const { return Offset == ArrayPastEndMark; }
+  bool isArrayRoot() const {
+    return inArray() && (Offset == Base || isArrayPastEnd());
+  }
   bool isElementPastEnd() const { return Offset == PastEndMark; }
   bool isZeroSizeArray() const { return getFieldDesc()->isZeroSizeArray(); }
   bool isMutable() const {
@@ -91,7 +97,7 @@ struct PtrView {
 
   [[nodiscard]] PtrView narrow() const {
     // Null pointers cannot be narrowed.
-    if (isZero() || isUnknownSizeArray())
+    if (isZero() || isUnknownSizeArray() || isArrayPastEnd())
       return *this;
 
     if (inArray()) {
@@ -220,6 +226,8 @@ struct PtrView {
   int64_t getIndex() const {
     if (isZero())
       return 0;
+    if (isArrayPastEnd())
+      return 1;
     // narrow()ed element in a composite array.
     if (Base != 0 && Base == Offset)
       return 0;
@@ -245,7 +253,7 @@ struct PtrView {
   unsigned getNumElems() const { return getSize() / elemSize(); }
 
   bool isArrayElement() const {
-    if (inArray() && Base != Offset)
+    if (inArray() && Base != Offset && !isArrayPastEnd())
       return true;
 
     // Might be a narrow()'ed element in a composite array.
@@ -295,7 +303,7 @@ struct PtrView {
         return VD->getType();
       return getDeclDesc()->getType();
     }
-    if (inPrimitiveArray() && Offset != Base) {
+    if (inPrimitiveArray() && !isArrayRoot()) {
       // Unfortunately, complex and vector types are not array types in clang,
       // but they are for us.
       if (const auto *AT = getFieldDesc()->getType()->getAsArrayTypeUnsafe())
@@ -1085,7 +1093,12 @@ public:
   }
 
   /// Checks if the pointer is an out-of-bounds element pointer.
-  bool isElementPastEnd() const { return Offset == PtrView::PastEndMark; }
+  bool isElementPastEnd() const {
+    if (isOpaquePointer())
+      return Opaque.isOnePastEndOrElementPastEnd();
+    return isBlockPointer() &&
+           (view().isElementPastEnd() || view().isArrayPastEnd());
+  }
 
   /// Checks if the pointer is pointing to a zero-size array.
   bool isZeroSizeArray() const {

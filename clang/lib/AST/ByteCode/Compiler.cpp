@@ -2297,6 +2297,9 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
   const Expr *RHS = E->getRHS();
   const Expr *Index = E->getIdx();
   const Expr *Base = E->getBase();
+  // For a pointer to an array, p[i] advances by whole arrays just like
+  // *(p + i). AddOffset already expands the pointer before arithmetic.
+  bool PointerToArray = E->getType()->isArrayType();
 
   // C++17's rules require us to evaluate the LHS first, regardless of which
   // side is the base.
@@ -2309,7 +2312,8 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
 
     // Expand the base if this is a subscript on a
     // pointer expression.
-    if (SubExpr == Base && Base->getType()->isPointerType()) {
+    if (!PointerToArray && SubExpr == Base &&
+        Base->getType()->isPointerType()) {
       if (!this->emitExpandPtr(E))
         Success = false;
     }
@@ -2328,7 +2332,10 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
       return false;
   }
 
-  if (!this->emitArrayElemPtrPop(*IndexT, E))
+  if (PointerToArray) {
+    if (!this->emitAddOffset(*IndexT, E))
+      return false;
+  } else if (!this->emitArrayElemPtrPop(*IndexT, E))
     return false;
   if (DiscardResult)
     return this->emitPopPtr(E);
@@ -6131,8 +6138,8 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
       }
     }
 
-    // For non-array objects the one-past position is stored separately from
-    // the path, which still designates the object itself.
+    // For objects that are not array elements the one-past position is
+    // stored separately from the path, which still designates the object.
     if (Val.isLValueOnePastTheEnd() &&
         (!this->emitConstUint8(1, Info) || !this->emitAddOffsetUint8(Info)))
       return false;

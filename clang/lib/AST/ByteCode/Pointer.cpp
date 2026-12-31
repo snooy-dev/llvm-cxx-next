@@ -458,8 +458,8 @@ APValue Pointer::toAPValue(const ASTContext &ASTCtx) const {
   // Just invert the order of the elements.
   std::reverse(Path.begin(), Path.end());
 
-  // A one-past array index contributes to Offset above. For a scalar the
-  // path still designates the object, so account for its size separately.
+  // A one-past array index contributes to Offset above. For an object that
+  // is not an array element the path still designates the object itself.
   if (OnePastEnd && validType(getType()))
     Offset += ASTCtx.getTypeSizeInChars(getType());
 
