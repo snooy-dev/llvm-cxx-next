@@ -54,3 +54,31 @@ int call_by_ref(int x) { return by_ref(x); }
 // CHECK: [[OBJ:%.*]] = call ptr @__cxa_begin_catch(
 // CHECK: store ptr [[OBJ]], ptr
 // CHECK: call void @__cxa_end_catch()
+
+constexpr int rethrow(int x) {
+  try {
+    try {
+      throw x;
+    } catch (int &n) {
+      Guard g{n};
+      throw;
+    }
+  } catch (int n) {
+    return n;
+  }
+}
+
+static_assert(rethrow(41) == 42);
+int call_rethrow(int x) { return rethrow(x); }
+
+// CHECK-LABEL: define linkonce_odr {{.*}} @_Z7rethrowi(
+// CHECK: invoke void @__cxa_throw({{.*}}ptr @_ZTIi,
+// CHECK: call ptr @__cxa_begin_catch(
+// CHECK: invoke void @__cxa_rethrow()
+// CHECK-NEXT: to label %{{.*}} unwind label %[[CLEANUP:[a-zA-Z0-9.]+]]
+// CHECK: [[CLEANUP]]:
+// CHECK: landingpad
+// CHECK: call void @_ZN5GuardD1Ev(
+// CHECK: call void @__cxa_end_catch()
+// CHECK: call ptr @__cxa_begin_catch(
+// CHECK: call void @__cxa_end_catch()
