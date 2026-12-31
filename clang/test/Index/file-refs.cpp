@@ -83,7 +83,7 @@ void f() {
 
 // RUN:  -file-refs-at=%s:28:1 \
 // CHECK-NEXT: TypeRef=T:27:20
-// FIXME: Missing TemplateTypeParameter=T:27:20 (Definition)
+// CHECK-NEXT: TemplateTypeParameter=T:27:20 (Definition) =[27:20 - 27:21]
 // CHECK-NEXT: TypeRef=T:27:20 =[28:1 - 28:2]
 // CHECK-NEXT: TypeRef=T:27:20 =[28:6 - 28:7]
 
