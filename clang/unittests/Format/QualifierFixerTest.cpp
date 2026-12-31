@@ -1404,6 +1404,25 @@ TEST_F(QualifierFixerTest, WithQualifiedTypeName) {
   verifyFormat("constexpr foo::bar x{12};", "foo::bar constexpr x{12};", Style);
 }
 
+TEST_F(QualifierFixerTest, PackIndexing) {
+  auto Style = getLLVMStyle();
+  Style.QualifierAlignment = FormatStyle::QAS_Right;
+  Style.QualifierOrder = {"type", "const", "volatile"};
+  verifyFormat("const Types...[0] x;", Style);
+  verifyFormat("Types...[0] const x;", Style);
+  verifyFormat("const typename Types...[I]::type x;", Style);
+  verifyFormat("const Types... /*index*/[I] x;", Style);
+  verifyFormat("void f(Types const... args);", "void f(const Types... args);",
+               Style);
+
+  Style.QualifierAlignment = FormatStyle::QAS_Left;
+  Style.QualifierOrder = {"const", "volatile", "type"};
+  verifyFormat("typename Types...[I]::type const x;", Style);
+  verifyFormat("typename Types...[I]::size_t const x;", Style);
+  verifyFormat("typename Types...[Ns...[0]]::template A<int>::size_t const x;",
+               Style);
+}
+
 TEST_F(QualifierFixerTest, DisableRegions) {
   FormatStyle Style = getLLVMStyle();
   Style.QualifierAlignment = FormatStyle::QAS_Custom;
