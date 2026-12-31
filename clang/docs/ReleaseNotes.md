@@ -322,6 +322,17 @@ disabled with the CMake option `-DCLANG_ENABLE_CIR=OFF`. See [the CIR
 documentation](CIR/index.md) for more information regarding ClangIR's status and design.
 
 ### C++ Language Changes
+- In C++26 mode, both constant evaluators now support a subset of
+  [P3068R6](https://wg21.link/P3068R6). A standalone `throw` statement
+  can throw a built-in integer to a handler in the same function. The
+  handler must catch the same type by value or use `catch (...)`.
+  Integer promotions do not apply to handler matching. Ordinary block
+  cleanups run before the handler. Reference handlers, rethrows, propagation
+  across calls and constructor or destructor function-try-blocks remain
+  unsupported. The evaluators do not handle throws within larger expressions
+  or operands that require temporary destruction.
+  The `__cpp_constexpr_exceptions` macro remains undefined.
+
 - In C++26 mode, Clang now supports iterating expansion statements
   (`template for`, P1306R5) over static ranges. The iteration count must
   be a constant expression and fit in the AST limit of 1,048,575 expansions.
