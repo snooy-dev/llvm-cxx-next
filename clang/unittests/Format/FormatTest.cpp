@@ -13463,6 +13463,33 @@ TEST_F(FormatTest, PackIndexingBeforeBinaryOperators) {
                      "}");
 }
 
+TEST_F(FormatTest, PackIndexingBeforeParenthesizedOperands) {
+  constexpr StringRef Code = "void g() {\n"
+                             "  A...[0] && fp(n) == 1;\n"
+                             "  A...[0] * (n) + 1;\n"
+                             "  A...[0] * (*a + 1);\n"
+                             "  A...[0] * (int)n;\n"
+                             "  A...[0] && f(a[n]) != 0;\n"
+                             "  A...[0] & ((n)) + 1;\n"
+                             "  A...[0] * (*a) + 1;\n"
+                             "}";
+  verifyFormat(Code);
+  verifyGoogleFormat(Code);
+
+  verifyFormat("void g() {\n"
+               "  T...[0] *(*fp)(int);\n"
+               "  T...[0] *p[2];\n"
+               "  T...[0] *(q);\n"
+               "  T...[0] *r(p[0] + 1);\n"
+               "}");
+  verifyGoogleFormat("void g() {\n"
+                     "  T...[0]* (*fp)(int);\n"
+                     "  T...[0]* p[2];\n"
+                     "  T...[0]*(q);\n"
+                     "  T...[0]* r(p[0] + 1);\n"
+                     "}");
+}
+
 TEST_F(FormatTest, AdaptivelyFormatsPointersAndReferences) {
   auto Style = getGoogleStyle();
   EXPECT_FALSE(Style.DerivePointerAlignment);
