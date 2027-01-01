@@ -116,6 +116,7 @@ struct FieldThenFunction {
 
 struct TagThenField {
   struct _ {};
+  enum class Scoped { _ };
   int _;
 };
 static_assert(TagThenField{._ = 42}._ == 42);
@@ -142,4 +143,12 @@ static_assert(parameter_then_binding(0) == 42);
 
 void parameter_then_static(int _) { // expected-note {{previous definition is here}}
   static int _; // expected-error {{redefinition of '_'}}
+}
+
+void parameter_then_two_locals(int _) {
+  int _; // pre26-error {{placeholder variables are a C++2c extension}}
+         // expected-note@-1 {{placeholder declared here}}
+  int _; // pre26-error {{placeholder variables are a C++2c extension}}
+         // expected-note@-1 {{placeholder declared here}}
+  (void)_; // expected-error {{ambiguous reference to placeholder '_'}}
 }

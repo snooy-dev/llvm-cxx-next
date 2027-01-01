@@ -4433,14 +4433,13 @@ private:
 
 }
 
-// A name-independent field can follow a static data member or an injected
-// anonymous union member. Include both in lookup even though only a field
-// can be initialized.
+// Resolve all direct member names before checking whether the result is a
+// field. A name-independent field can make lookup of a non-field ambiguous.
 static void lookupPlaceholderFields(RecordDecl *ClassDecl,
                                     LookupResult &Result) {
   for (auto *D : ClassDecl->lookup(Result.getLookupName()))
-    if (isa<FieldDecl, IndirectFieldDecl, VarDecl>(D))
-      Result.addDecl(D);
+    if (auto *Found = Result.getAcceptableDecl(D))
+      Result.addDecl(Found);
   Result.resolveKind();
 }
 

@@ -1350,6 +1350,13 @@ bool Sema::CppLookupName(LookupResult &R, Scope *S) {
     // Check whether the IdResolver has anything in this scope.
     for (; I != IEnd && S->isDeclScope(*I); ++I) {
       if (NamedDecl *ND = R.getAcceptableDecl(*I)) {
+        // Clang stores parameters and outermost body declarations in one
+        // Scope. Under [basic.lookup.unqual], finding a name-independent
+        // local stops lookup before the parent parameter scope.
+        if (!R.empty() && isa<ParmVarDecl>(ND) &&
+            R.getRepresentativeDecl()->isPlaceholderVar(getLangOpts()))
+          continue;
+
         if (NameKind == LookupRedeclarationWithLinkage &&
             !(*I)->isTemplateParameter()) {
           // If it's a template parameter, we still find it, so we can diagnose

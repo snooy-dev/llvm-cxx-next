@@ -5644,11 +5644,20 @@ void Sema::DiagPlaceholderFieldDeclDefinitions(RecordDecl *Record) {
   if (Record->isAnonymousStructOrUnion())
     return;
 
+  auto IsUnderscore = [](const NamedDecl *ND) {
+    return ND->getIdentifier() && ND->getIdentifier()->isPlaceholder();
+  };
   bool SeenUnderscore = false;
   for (const Decl *D : Record->decls()) {
-    const NamedDecl *ND = dyn_cast<NamedDecl>(D);
-    if (!ND || !isa<FieldDecl, IndirectFieldDecl, VarDecl>(ND) ||
-        !ND->getIdentifier() || !ND->getIdentifier()->isPlaceholder())
+    // Unscoped enumerator names are also bound in the enclosing class scope.
+    if (const auto *ED = dyn_cast<EnumDecl>(D);
+        ED && !SeenUnderscore && !ED->isScoped() &&
+        ED->isThisDeclarationADefinition())
+      SeenUnderscore = llvm::any_of(ED->enumerators(), IsUnderscore);
+    const auto *ND = dyn_cast<NamedDecl>(D);
+    if (!ND || !IsUnderscore(ND) ||
+        !ND->isInIdentifierNamespace(Decl::IDNS_Ordinary | Decl::IDNS_Member) ||
+        isa<TagDecl>(ND->getUnderlyingDecl()))
       continue;
     if (SeenUnderscore && ND->isPlaceholderVar(getLangOpts()))
       DiagPlaceholderVariableDefinition(ND->getLocation());
@@ -8415,16 +8424,13 @@ NamedDecl *Sema::ActOnVariableDeclarator(
   CheckAsmLabel(S, D.getAsmLabel(), SC, TInfo, NewVD);
 
   // Check the actual storage duration after applying thread_local.
-  bool IsPlaceholderVariable = NewVD->isPlaceholderVar(LangOpts);
+  const bool IsPlaceholderVariable = NewVD->isPlaceholderVar(LangOpts);
   if (IsPlaceholderVariable && !Previous.empty()) {
     NamedDecl *PrevDecl = Previous.getRepresentativeDecl();
     if (PrevDecl->getDeclContext()->getRedeclContext()->Equals(
             DC->getRedeclContext()) &&
-        isDeclInScope(PrevDecl, CurContext, S, false)) {
-      IsPlaceholderVariable = !isa<ParmVarDecl>(PrevDecl);
-      if (IsPlaceholderVariable)
-        DiagPlaceholderVariableDefinition(D.getIdentifierLoc());
-    }
+        isDeclInScope(PrevDecl, CurContext, S, false))
+      DiagPlaceholderVariableDefinition(D.getIdentifierLoc());
   }
 
   // Find the shadowed declaration before filtering for scope.
@@ -19880,8 +19886,7 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
 
   // [basic.scope.scope]/6: the later declaration must be name-independent.
   if (PrevDecl && !isa<TagDecl>(PrevDecl) &&
-      !(isa<FieldDecl, IndirectFieldDecl, VarDecl>(PrevDecl) &&
-        NewFD->isPlaceholderVar(getLangOpts()))) {
+      !NewFD->isPlaceholderVar(getLangOpts())) {
     Diag(Loc, diag::err_duplicate_member) << II;
     Diag(PrevDecl->getLocation(), diag::note_previous_declaration);
     NewFD->setInvalidDecl();
