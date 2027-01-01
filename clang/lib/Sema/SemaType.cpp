@@ -10658,7 +10658,7 @@ QualType Sema::BuildPackIndexingType(QualType Pattern, Expr *IndexExpr,
                                      ArrayRef<QualType> Expansions) {
 
   UnsignedOrNone Index = std::nullopt;
-  if (!IndexExpr->isValueDependent()) {
+  if (!PackIndexingType::shouldDeferIndex(IndexExpr)) {
     DiagnosticErrorTrap Trap(getDiagnostics());
     llvm::APSInt Value;
     ExprResult Res = CheckConvertedConstantExpression(

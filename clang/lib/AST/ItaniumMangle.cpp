@@ -4557,14 +4557,8 @@ void CXXNameMangler::mangleType(const PackIndexingType *T) {
   // <type>  ::= Dy <type> <expression>  # pack indexing type (C++26)
   Out << "Dy";
   const Expr *Index = T->getIndexExpr();
-  if (Index->isValueDependent()) {
-    mangleType(T->getPattern());
-    mangleExpression(Index);
-    return;
-  }
-
   ASTContext &Ctx = getASTContext();
-  if (T->getExpansions().empty()) {
+  if (T->getExpansions().empty() || Index->isValueDependent()) {
     mangleType(T->getPattern());
   } else {
     // The _SUBSTPACK_ placeholder loses the arguments of a partially
@@ -4581,6 +4575,12 @@ void CXXNameMangler::mangleType(const PackIndexingType *T) {
     Out << 'E';
     // The vendor type is a substitution candidate with no AST node of its own.
     ++SeqID;
+  }
+
+  // An index can name the pack that determines an enclosing expansion's length.
+  if (PackIndexingType::shouldDeferIndex(Index)) {
+    mangleExpression(Index);
+    return;
   }
 
   // CWG3027: The canonical type can carry any spelling of the same index.

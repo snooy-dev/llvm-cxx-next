@@ -6784,6 +6784,9 @@ public:
     return *(getExpansionsPtr() + *getSelectedIndex());
   }
 
+  /// Whether the index must be preserved as an expression until substitution.
+  static bool shouldDeferIndex(const Expr *Index);
+
   UnsignedOrNone getSelectedIndex() const;
 
   bool hasSelectedType() const { return getSelectedIndex() != std::nullopt; }
