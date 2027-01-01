@@ -161,3 +161,29 @@ void referenceArguments() {
   clang_analyzer_eval(first == 0);        // expected-warning {{TRUE}}
   clang_analyzer_eval(secondValue == 42); // expected-warning {{TRUE}}
 }
+
+template <unsigned I, class... T> void put(bool c, T &...p) {
+  (c ? p...[I] : p...[0]) = 9;
+}
+
+void conditionalWrite() {
+  int a = 1, b = 2;
+  put<1>(true, a, b);
+  clang_analyzer_eval(a == 1 && b == 9); // expected-warning {{TRUE}}
+  b = 2;
+  put<1>(false, a, b);
+  clang_analyzer_eval(a == 9 && b == 2); // expected-warning {{TRUE}}
+}
+
+template <unsigned I, class... T> int &pick(bool c, T &...p) {
+  return c ? p...[I] : (p...[0]);
+}
+
+void conditionalReference(bool c) {
+  int a = 1, b = 2;
+  pick<1>(c, a, b) = 9;
+  if (c)
+    clang_analyzer_eval(a == 1 && b == 9); // expected-warning {{TRUE}}
+  else
+    clang_analyzer_eval(a == 9 && b == 2); // expected-warning {{TRUE}}
+}

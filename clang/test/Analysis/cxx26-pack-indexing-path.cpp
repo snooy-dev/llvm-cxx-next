@@ -39,3 +39,21 @@ void controlGood() {
   int x;
   direct(nullptr, &x);
 }
+
+template <unsigned I, class... T> void conditional(bool c, T... p) {
+  *(c ? p...[I] : p...[0]) = 42; // expected-warning {{Dereference of null pointer}}
+                                // expected-note@-1 {{'c' is true}}
+                                // expected-note@-2 {{'?' condition is true}}
+                                // expected-note@-3 {{Dereference of null pointer}}
+}
+
+void conditionalBad() {
+  int x;
+  conditional<1>(true, &x, (int *)nullptr); // expected-note {{Passing null pointer value via 3rd parameter 'p'}}
+                                           // expected-note@-1 {{Calling 'conditional<1U, int *, int *>'}}
+}
+
+void conditionalGood() {
+  int x;
+  conditional<1>(false, &x, (int *)nullptr);
+}
