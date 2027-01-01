@@ -1095,26 +1095,28 @@ bool NamedDecl::isLinkageValid() const {
 }
 
 bool NamedDecl::isPlaceholderVar(const LangOptions &LangOpts) const {
-  // [C++2c] [basic.scope.scope]/p5
-  // A declaration is name-independent if its name is _ and it declares
-  // - a variable with automatic storage duration,
-  // - a structured binding not inhabiting a namespace scope,
-  // - the variable introduced by an init-capture
-  // - or a non-static data member.
+  // C++26 [basic.scope.scope]/5 (CWG2764, CWG3005)
+  // For the declarations handled here, a declaration named _ is
+  // name-independent if it declares
+  // - an automatic variable other than a function parameter,
+  // - a structured binding with no storage-class-specifier and not inhabiting
+  //   a namespace scope,
+  // - the variable introduced by an init-capture, or
+  // - a non-static data member of other than an anonymous union.
 
   if (!LangOpts.CPlusPlus || !getIdentifier() ||
       !getIdentifier()->isPlaceholder())
     return false;
-  if (isa<FieldDecl>(this))
-    return true;
+  if (const auto *FD = dyn_cast<FieldDecl>(this)) {
+    const RecordDecl *Parent = FD->getParent();
+    return !Parent || !Parent->isUnion() || !Parent->isAnonymousStructOrUnion();
+  }
   if (const auto *IFD = dyn_cast<IndirectFieldDecl>(this)) {
-    if (!getDeclContext()->isFunctionOrMethod() &&
-        !getDeclContext()->isRecord())
+    if (!IFD->getAnonField()->isPlaceholderVar(LangOpts))
       return false;
     const VarDecl *VD = IFD->getVarDecl();
     return !VD || VD->getStorageDuration() == SD_Automatic;
   }
-  // and it declares a variable with automatic storage duration
   if (const auto *VD = dyn_cast<VarDecl>(this)) {
     if (isa<ParmVarDecl>(VD))
       return false;
@@ -1124,8 +1126,9 @@ bool NamedDecl::isPlaceholderVar(const LangOptions &LangOpts) const {
   }
   if (const auto *BD = dyn_cast<BindingDecl>(this);
       BD && getDeclContext()->isFunctionOrMethod()) {
-    const VarDecl *VD = BD->getHoldingVar();
-    return !VD || VD->getStorageDuration() == StorageDuration::SD_Automatic;
+    const DecompositionDecl *DD = BD->getDecomposedDecl();
+    return DD && DD->getStorageClass() == SC_None &&
+           DD->getTSCSpec() == TSCS_unspecified;
   }
   return false;
 }

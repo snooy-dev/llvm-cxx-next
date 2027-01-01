@@ -515,7 +515,6 @@ void LookupResult::resolveKind() {
   llvm::SmallDenseMap<QualType, unsigned, 16> UniqueTypes;
 
   bool Ambiguous = false;
-  bool ReferenceToPlaceHolderVariable = false;
   bool HasTag = false, HasFunction = false;
   bool HasFunctionTemplate = false, HasUnresolved = false;
   const NamedDecl *HasNonFunction = nullptr;
@@ -617,11 +616,6 @@ void LookupResult::resolveKind() {
           RemovedDecls.set(I);
           continue;
         }
-        if (D->isPlaceholderVar(getSema().getLangOpts()) &&
-            getContextForScopeMatching(D) ==
-                getContextForScopeMatching(Decls[I])) {
-          ReferenceToPlaceHolderVariable = true;
-        }
         Ambiguous = true;
       }
       HasNonFunction = D;
@@ -645,7 +639,14 @@ void LookupResult::resolveKind() {
       (HideTags && HasTag && (HasFunction || HasNonFunction || HasUnresolved)))
     Ambiguous = true;
 
-  if (Ambiguous && ReferenceToPlaceHolderVariable)
+  // A name-independent declaration can also conflict at lookup with an
+  // ordinary declaration. Only label the candidates as placeholders if all
+  // of them are name-independent declarations in the same scope.
+  if (Ambiguous && llvm::all_of(Decls, [&](const NamedDecl *D) {
+        return D->isPlaceholderVar(getSema().getLangOpts()) &&
+               getContextForScopeMatching(D) ==
+                   getContextForScopeMatching(Decls[0]);
+      }))
     setAmbiguous(LookupAmbiguityKind::AmbiguousReferenceToPlaceholderVariable);
   else if (Ambiguous)
     setAmbiguous(LookupAmbiguityKind::AmbiguousReference);
@@ -1349,6 +1350,13 @@ bool Sema::CppLookupName(LookupResult &R, Scope *S) {
     // Check whether the IdResolver has anything in this scope.
     for (; I != IEnd && S->isDeclScope(*I); ++I) {
       if (NamedDecl *ND = R.getAcceptableDecl(*I)) {
+        // Clang stores parameters and outermost body declarations in one
+        // Scope. Under [basic.lookup.unqual], finding a name-independent
+        // local stops lookup before the parent parameter scope.
+        if (!R.empty() && isa<ParmVarDecl>(ND) &&
+            R.getRepresentativeDecl()->isPlaceholderVar(getLangOpts()))
+          continue;
+
         if (NameKind == LookupRedeclarationWithLinkage &&
             !(*I)->isTemplateParameter()) {
           // If it's a template parameter, we still find it, so we can diagnose
