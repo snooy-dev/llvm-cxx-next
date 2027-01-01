@@ -2112,25 +2112,29 @@ static bool declaresLocalObject(const Stmt *S, const VarDecl *Object) {
   });
 }
 
-bool canBindConstexprReferenceToLocal(const LangOptions &LangOpts,
-                                      const ValueDecl *InitializingDecl,
-                                      const ValueDecl *Base) {
+bool isConstexprReferenceableLocal(const LangOptions &LangOpts,
+                                   const ValueDecl *InitializingDecl,
+                                   const ValueDecl *Base) {
   if (!LangOpts.CPlusPlus26)
     return false;
 
-  const auto *Ref = dyn_cast_if_present<VarDecl>(InitializingDecl);
+  const auto *Var = dyn_cast_if_present<VarDecl>(InitializingDecl);
   const auto *Object = dyn_cast_if_present<VarDecl>(Base);
-  if (!Ref || !Ref->isConstexpr() || !Ref->getType()->isReferenceType() ||
-      !Ref->hasLocalStorage() || !Object || !Object->isConstexpr() ||
-      Object->getType()->isReferenceType() || !Object->hasLocalStorage())
+  if (!Var || !Var->hasLocalStorage() || !Object ||
+      !Object->hasLocalStorage() || Object->getType()->isReferenceType())
     return false;
 
-  // C++26 [expr.const.init] permits a reference to a constexpr-referenceable
-  // object. Ordinary block scopes share a DeclContext, but a lambda's call
-  // operator has its own.
-  const auto *FD = Ref->getDeclContext()->getEnclosingFunction();
+  // C++26 [expr.const.init]: all references are potentially-constant. The
+  // identity of the object can be constant even when its value is not.
+  if (!Var->getType()->isReferenceType() &&
+      !(Var->isConstexpr() && Var->getType()->isPointerType()))
+    return false;
+
+  // Ordinary block scopes share a DeclContext, but a lambda's call operator
+  // has its own function parameter scope.
+  const auto *FD = Var->getDeclContext()->getEnclosingFunction();
   return FD && FD == Object->getDeclContext()->getEnclosingFunction() &&
-         !declaresLocalObject(Ref->getInit(), Object);
+         !declaresLocalObject(Var->getInit(), Object);
 }
 
 static const ValueDecl *GetLValueBaseDecl(const LValue &LVal) {
@@ -2363,9 +2367,9 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
   // A local created by a call during evaluation cannot outlive that call.
   // The fake 'this' object used for potential constant expressions is
   // conservatively assumed to be global here.
-  if (!IsGlobalLValue(Base) && (LVal.getLValueCallIndex() ||
-                                !canBindConstexprReferenceToLocal(
-                                    Info.getLangOpts(), InitDecl, BaseVD))) {
+  if (!IsGlobalLValue(Base) &&
+      (LVal.getLValueCallIndex() ||
+       !isConstexprReferenceableLocal(Info.getLangOpts(), InitDecl, BaseVD))) {
     if (Info.getLangOpts().CPlusPlus11) {
       Info.FFDiag(Loc, diag::note_constexpr_non_global, 1)
           << IsReferenceType << !Designator.Entries.empty() << !!BaseVD
@@ -2476,8 +2480,7 @@ static bool CheckLValueConstantExpression(EvalInfo &Info, SourceLocation Loc,
     }
   }
 
-  // Allow address constant expressions to be past-the-end pointers. This is
-  // an extension: the standard requires them to point to an object.
+  // A pointer can be one past the end of an object.
   if (!IsReferenceType)
     return true;
 

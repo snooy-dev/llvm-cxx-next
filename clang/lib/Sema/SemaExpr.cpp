@@ -2478,9 +2478,9 @@ static bool isCapturingReferenceToHostVarInCUDADeviceLambda(const Sema &S,
   return false;
 }
 
-// C++26 [expr.const.init]: a reference bound to an automatic object is
+// C++26 [expr.const.init]: an address of an automatic object is
 // constexpr-representable only within the same function parameter scope.
-static bool isUsableReference(const Sema &S, const VarDecl *VD) {
+static bool isUsableInCurrentContext(const Sema &S, const VarDecl *VD) {
   return VD->isUsableInConstantExpressions(S.Context) &&
          (!VD->getLocalConstexprReferent() ||
           VD->getDeclContext()->getEnclosingFunction() ==
@@ -2506,7 +2506,7 @@ NonOdrUseReason Sema::getNonOdrUseReasonInCurrentContext(ValueDecl *D) {
     if (VD->getType()->isReferenceType() &&
         !(getLangOpts().OpenMP && OpenMP().isOpenMPCapturedDecl(D)) &&
         !isCapturingReferenceToHostVarInCUDADeviceLambda(*this, VD) &&
-        isUsableReference(*this, VD))
+        isUsableInCurrentContext(*this, VD))
       return NOUR_Constant;
   }
 
@@ -20987,7 +20987,7 @@ static ExprResult rebuildPotentialResultsAsNonOdrUsed(Sema &S, Expr *E,
       if (auto *RD = VD->getType()->getAsCXXRecordDecl())
         if (RD->hasDefinition() && RD->hasMutableFields())
           return true;
-      if (!VD->isUsableInConstantExpressions(S.Context))
+      if (!isUsableInCurrentContext(S, VD))
         return true;
       break;
 
@@ -21366,7 +21366,8 @@ static void DoMarkPotentialCapture(Sema &SemaRef, SourceLocation Loc,
       //
       // FIXME: We can simplify this a lot after implementing P0588R1.
       assert(E && "Capture variable should be used in an expression.");
-      if (!Var->getType()->isReferenceType() || !isUsableReference(SemaRef, VD))
+      if (!Var->getType()->isReferenceType() ||
+          !isUsableInCurrentContext(SemaRef, VD))
         LSI->addPotentialCapture(E->IgnoreParens());
     }
   }

@@ -1243,13 +1243,12 @@ constexpr int f1() {
 constexpr int f2() {
   Array<int, 3> a{1, 2, 3};
   int j = 0;
-  template for (auto i : a) j +=i; // new-interp-error {{expansion statement size is not a constant expression}}
+  template for (auto i : a) j +=i;
   return j;
 }
 
 static_assert(f1() == 6);
-static_assert(f2() == 6); // new-interp-error {{static assertion failed due to requirement 'f2() == 6'}} \
-                             new-interp-note {{expression evaluates to '0 == 6'}}
+static_assert(f2() == 6);
 
 template <typename T>
 struct Span {

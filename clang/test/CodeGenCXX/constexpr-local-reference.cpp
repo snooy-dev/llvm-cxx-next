@@ -38,3 +38,23 @@ extern "C" void subobject() {
   static_assert(r == 2);
   consume(r);
 }
+
+extern "C" void use(const int *);
+
+// CHECK-LABEL: define {{.*}}void @addresses(
+// CHECK: [[N:%.*]] = alloca i32
+// CHECK: [[X:%.*]] = alloca i32
+// CHECK-NOT: call {{.*}}pick
+// CHECK: store ptr [[N]], ptr
+// CHECK: store ptr [[N]], ptr [[P:%.*]]
+// CHECK: getelementptr inbounds {{.*}}i8, ptr [[X]], i64 4
+// CHECK: [[PTR:%.*]] = load ptr, ptr [[P]]
+// CHECK: call void @use(ptr {{.*}}[[PTR]])
+extern "C" void addresses(int n) {
+  constexpr int x = 5;
+  const int &alias = pick(n, x);
+  constexpr auto p = &alias;
+  constexpr auto past = &x + 1;
+  use(p);
+  use(past);
+}

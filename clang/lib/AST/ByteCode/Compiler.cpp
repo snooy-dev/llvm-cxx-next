@@ -484,7 +484,9 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *E) {
         const ValueDecl *D = DRE->getDecl();
         bool IsReference = D->getType()->isReferenceType();
 
-        if (!IsReference) {
+        // Let visitDeclRef select the capture instead of a cached initializer.
+        if (!IsReference && !(Ctx.getLangOpts().CPlusPlus26 &&
+                              DRE->refersToEnclosingVariableOrCapture())) {
           if (auto It = Locals.find(D); It != Locals.end()) {
             return this->emitGetLocal(*SubExprT, It->second.Offset, E);
           } else if (Context::shouldBeGloballyIndexed(D)) {
@@ -2295,6 +2297,9 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
   const Expr *RHS = E->getRHS();
   const Expr *Index = E->getIdx();
   const Expr *Base = E->getBase();
+  // For a pointer to an array, p[i] advances by whole arrays just like
+  // *(p + i). AddOffset already expands the pointer before arithmetic.
+  bool PointerToArray = E->getType()->isArrayType();
 
   // C++17's rules require us to evaluate the LHS first, regardless of which
   // side is the base.
@@ -2307,7 +2312,8 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
 
     // Expand the base if this is a subscript on a
     // pointer expression.
-    if (SubExpr == Base && Base->getType()->isPointerType()) {
+    if (!PointerToArray && SubExpr == Base &&
+        Base->getType()->isPointerType()) {
       if (!this->emitExpandPtr(E))
         Success = false;
     }
@@ -2326,7 +2332,10 @@ bool Compiler<Emitter>::VisitArraySubscriptExpr(const ArraySubscriptExpr *E) {
       return false;
   }
 
-  if (!this->emitArrayElemPtrPop(*IndexT, E))
+  if (PointerToArray) {
+    if (!this->emitAddOffset(*IndexT, E))
+      return false;
+  } else if (!this->emitArrayElemPtrPop(*IndexT, E))
     return false;
   if (DiscardResult)
     return this->emitPopPtr(E);
@@ -5755,13 +5764,12 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
   if (Init && Init->isValueDependent())
     return false;
 
-  // A local constexpr reference can bind to an automatic object in C++26.
   // Reuse the constant initializer, but give each call its own storage so
-  // references to the object expire when its scope ends.
+  // pointers and references to automatic objects expire with their scope.
   const APValue *LocalValue = nullptr;
   if (!Toplevel && CompilingFunction && Ctx.getLangOpts().CPlusPlus26 &&
-      VD->hasLocalStorage() && VD->isConstexpr() &&
-      VD->hasConstantInitialization())
+      VD->hasLocalStorage() && VD->hasConstantInitialization() &&
+      (Context::shouldBeGloballyIndexed(VD) || VD->getLocalConstexprReferent()))
     LocalValue = VD->evaluateValue();
 
   if (!LocalValue && Context::shouldBeGloballyIndexed(VD)) {
@@ -6130,8 +6138,8 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
       }
     }
 
-    // For non-array objects the one-past position is stored separately from
-    // the path, which still designates the object itself.
+    // For objects that are not array elements the one-past position is
+    // stored separately from the path, which still designates the object.
     if (Val.isLValueOnePastTheEnd() &&
         (!this->emitConstUint8(1, Info) || !this->emitAddOffsetUint8(Info)))
       return false;
@@ -8943,7 +8951,9 @@ bool Compiler<Emitter>::visitDeclRef(const ValueDecl *D, const Expr *E) {
   // other words, we're evaluating the initializer, just to know if we can
   // evaluate the initializer.
   if (VD->isLocalVarDecl() && typeShouldBeVisited(DeclType) && VD->getInit() &&
-      !VD->getInit()->isValueDependent()) {
+      !VD->getInit()->isValueDependent() &&
+      !(Ctx.getLangOpts().CPlusPlus26 && VD->hasLocalStorage() &&
+        !VD->mightBeUsableInConstantExpressions(Ctx.getASTContext()))) {
     if (VD->evaluateValue()) {
       bool IsConstexprUnknown = !DeclType.isConstant(Ctx.getASTContext()) &&
                                 !DeclType->isReferenceType();

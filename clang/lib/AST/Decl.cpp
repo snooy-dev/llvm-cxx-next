@@ -2570,8 +2570,8 @@ bool VarDecl::isUsableInConstantExpressions(const ASTContext &Context) const {
 }
 
 const VarDecl *VarDecl::getLocalConstexprReferent() const {
-  if (!isConstexpr() || !getType()->isReferenceType() || !hasLocalStorage() ||
-      !getLangOpts().CPlusPlus26 || !hasConstantInitialization())
+  if (!getLangOpts().CPlusPlus26 || !hasLocalStorage() ||
+      !getType()->isPointerOrReferenceType() || !hasConstantInitialization())
     return nullptr;
   const APValue *V = evaluateValue();
   if (!V || !V->isLValue())

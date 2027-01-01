@@ -175,7 +175,11 @@ public:
   /// given ValueDecl.
   static bool shouldBeGloballyIndexed(const ValueDecl *VD) {
     if (const auto *V = dyn_cast<VarDecl>(VD))
-      return V->hasGlobalStorage() || V->isConstexpr();
+      return V->hasGlobalStorage() || V->isConstexpr() ||
+             (V->getLangOpts().CPlusPlus26 &&
+              V->getType()->isIntegralOrEnumerationType() &&
+              V->hasConstantInitialization() &&
+              V->mightBeUsableInConstantExpressions(V->getASTContext()));
 
     return false;
   }

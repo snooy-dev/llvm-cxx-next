@@ -2505,7 +2505,8 @@ bool TrivialCopy(InterpState &S, CodePtr OpPC, bool Activate,
 
 template <class T, ArithOp Op>
 std::optional<Pointer> OffsetHelper(InterpState &S, CodePtr OpPC,
-                                    const T &Offset, const Pointer &Ptr) {
+                                    const T &Offset, const Pointer &Ptr,
+                                    bool IndexArray = false) {
   // This is much simpler for integral pointers, so handle them first.
   if (Ptr.isIntegralPointer()) {
     uint64_t V = Ptr.getIntegerRepresentation();
@@ -2555,7 +2556,11 @@ std::optional<Pointer> OffsetHelper(InterpState &S, CodePtr OpPC,
   if (!CheckArray(S, OpPC, Ptr))
     return std::nullopt;
 
-  uint64_t MaxIndex = static_cast<uint64_t>(P.getNumElems());
+  // After expansion an array root designates the whole object. Only direct
+  // element selection (e.g. during initialization) indexes into that array.
+  bool WholeArray = !IndexArray && P.isArrayRoot() &&
+                    P.getFieldDesc()->getType()->isArrayType();
+  uint64_t MaxIndex = WholeArray ? 1 : P.getNumElems();
   uint64_t Index;
   if (P.isOnePastEnd())
     Index = MaxIndex;
@@ -2571,7 +2576,7 @@ std::optional<Pointer> OffsetHelper(InterpState &S, CodePtr OpPC,
                    /*IsUnsigned=*/false);
     APSInt NewIndex =
         (Op == ArithOp::Add) ? (APIndex + APOffset) : (APIndex - APOffset);
-    diagnoseArrayIndex(S, OpPC, NewIndex, MaxIndex, P.inArray());
+    diagnoseArrayIndex(S, OpPC, NewIndex, MaxIndex, P.inArray() && !WholeArray);
     Invalid = true;
   };
 
@@ -2607,6 +2612,10 @@ std::optional<Pointer> OffsetHelper(InterpState &S, CodePtr OpPC,
     Result = WideIndex + WideOffset;
   else
     Result = WideIndex - WideOffset;
+
+  if (WholeArray)
+    return Pointer(P.Pointee, P.Base,
+                   Result == 0 ? P.Base : PtrView::ArrayPastEndMark);
 
   // When the pointer is one-past-end, going back to index 0 is the only
   // useful thing we can do. Any other index has been diagnosed before and
@@ -3481,7 +3490,8 @@ inline bool arrayElemPtr(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
   assert(!Offset.isZero());
 
   if (std::optional<Pointer> Result =
-          OffsetHelper<T, ArithOp::Add>(S, OpPC, Offset, Ptr)) {
+          OffsetHelper<T, ArithOp::Add>(S, OpPC, Offset, Ptr,
+                                        /*IndexArray=*/true)) {
     S.Stk.push<Pointer>(Result->narrow());
     return true;
   }
