@@ -2493,6 +2493,30 @@ TEST_F(FormatTest, ExpansionStatementHeaders) {
                Style);
 }
 
+TEST_F(FormatTest, ExpansionStatementAttributes) {
+  for (StringRef Attr :
+       {"[[/*hint*/ likely]]", "[[]]", "[[likely]] [[]]", "[[, likely]]"}) {
+    auto Style = getLLVMStyle();
+    Style.Standard = FormatStyle::LS_Cpp26;
+    const auto Header = (Attr + " template for (auto x : {1})").str();
+    verifyFormat(Header + " {\n  s += x;\n}", Style);
+
+    Style.AllowShortBlocksOnASingleLine = FormatStyle::SBS_Always;
+    verifyFormat(Header + " {\n  s += x;\n}", Style);
+    Style.AllowShortLoopsOnASingleLine = true;
+    verifyFormat(Header + " { s += x; }", Style);
+  }
+
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  Style.BreakAfterAttributes = FormatStyle::ABS_Always;
+  verifyFormat("[[/*hint*/ likely]] [[]]\n"
+               "template for (auto x : {1}) {\n"
+               "  s += x;\n"
+               "}",
+               Style);
+}
+
 TEST_F(FormatTest, CommentsAroundForParen) {
   auto Style = getLLVMStyle();
   Style.BreakAfterOpenBracketLoop = true;
