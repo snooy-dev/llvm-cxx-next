@@ -432,4 +432,17 @@ template <class... T> struct A {
 };
 static_assert(__is_same(A<int>::X<1, 2>, Pack<int, int>));
 static_assert(__is_same(A<int>::X<>, Pack<>));
+static_assert(__is_same(A<>::X<>, Pack<>));
+
+template <int...> struct Seq {};
+template <class... T, int... I, int... J>
+constexpr int f(Seq<I...>, Seq<J...>, Pack<T...[sizeof(I) - sizeof(int)]...>) {
+  return 1;
+}
+template <class... T, int... I, int... J>
+constexpr int f(Seq<I...>, Seq<J...>, Pack<T...[sizeof(J) - sizeof(int)]...>) {
+  return 2;
+}
+static_assert(f<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int>{}) == 1);
+static_assert(f<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int, int>{}) == 2);
 } // namespace OuterExpansion

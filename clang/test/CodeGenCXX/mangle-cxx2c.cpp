@@ -53,4 +53,18 @@ template<class... T> int other(T...[2 - 1] x) { return x; }
 // CHECK-DAG: define {{.*}} @_ZN7CWG30275otherIJsiEEEiDyT_Li1E(
 template int get<short, int>(int);
 template int other<short, int>(int);
+
+template <class...> struct Pack {};
+template <int...> struct Seq {};
+template <class... T, int... I, int... J>
+void left(Seq<I...>, Seq<J...>, Pack<T...[sizeof(I) - sizeof(int)]...>) {}
+template <class... T, int... I, int... J>
+void right(Seq<I...>, Seq<J...>, Pack<T...[sizeof(J) - sizeof(int)]...>) {}
+
+// CHECK-DAG: define {{.*}} @_ZN7CWG30274left{{.*}}DpDyT_miszT0_
+// CHECK-DAG: define {{.*}} @_ZN7CWG30275right{{.*}}DpDyT_miszT1_
+void use() {
+  left<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int>{});
+  right<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int, int>{});
+}
 } // namespace CWG3027
