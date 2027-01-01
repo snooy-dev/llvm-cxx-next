@@ -695,8 +695,9 @@ private:
          Contexts.back().ContextType == Context::TemplateArgument);
 
     const bool IsInnerSquare = Contexts.back().InCpp11AttributeSpecifier;
-    const bool IsCpp11AttributeSpecifier =
-        isCppAttribute(IsCpp, *Left) || IsInnerSquare;
+    const bool IsCpp11AttributeSpecifier = Left->is(TT_AttributeLSquare) ||
+                                           isCppAttribute(IsCpp, *Left) ||
+                                           IsInnerSquare;
 
     // Treat C# Attributes [STAThread] much like C++ attributes [[...]].
     bool IsCSharpAttributeSpecifier =
@@ -728,7 +729,7 @@ private:
     unsigned BindingIncrease = 1;
     if (IsCppStructuredBinding) {
       Left->setType(TT_StructuredBindingLSquare);
-    } else if (Left->is(TT_Unknown)) {
+    } else if (Left->isOneOf(TT_Unknown, TT_AttributeLSquare)) {
       if (StartsObjCMethodExpr) {
         Left->setType(TT_ObjCMethodExpr);
       } else if (InsideInlineASM) {
@@ -1335,22 +1336,29 @@ private:
     return true;
   }
 
-  // Before 'template for', [[...]] is unambiguously an attribute even if
-  // the list starts with a comment or a comma, or is empty.
-  static void markExpansionAttributes(FormatToken *Last) {
-    auto *End = Last;
-    while (End && End->endsSequence(tok::r_square, tok::r_square)) {
-      auto *Start = End->MatchingParen;
-      if (!Start || !Start->startsSequence(tok::l_square, tok::l_square))
-        break;
-      Start->setType(TT_AttributeLSquare);
-      auto *Inner = Start->getNextNonComment();
-      if (Inner->is(TT_ArrayInitializerLSquare))
-        Inner->setType(TT_Unknown);
-      End->setType(TT_AttributeRSquare);
-      End->EndsCppAttributeGroup = End == Last;
-      End = Start->getPreviousNonComment();
+  // Identify the entire prefix before parseSquare can interpret a comment-led
+  // or empty attribute list as an Objective-C message send.
+  void markExpansionAttributes() {
+    SmallVector<FormatToken *, 2> Attributes;
+    auto *Tok = Line.getFirstNonComment();
+    while (Tok && Tok->startsSequence(tok::l_square, tok::l_square)) {
+      Attributes.push_back(Tok);
+      unsigned Depth = 1;
+      while (Depth) {
+        Tok = Tok->getNextNonComment();
+        if (!Tok)
+          return;
+        if (Tok->is(tok::l_square))
+          ++Depth;
+        else if (Tok->is(tok::r_square))
+          --Depth;
+      }
+      Tok = Tok->getNextNonComment();
     }
+    if (!Tok || !Tok->startsSequence(tok::kw_template, tok::kw_for))
+      return;
+    for (auto *Start : Attributes)
+      Start->setFinalizedType(TT_AttributeLSquare);
   }
 
   bool consumeToken() {
@@ -1797,7 +1805,6 @@ private:
       break;
     case tok::kw_template:
       if (IsCpp && Next && Next->is(tok::kw_for)) {
-        markExpansionAttributes(Prev);
         if (Prev && Prev->is(TT_AttributeRSquare) &&
             Tok->mustBreakAfterAttributes(Style)) {
           Tok->MustBreakBefore = true;
@@ -2047,6 +2054,8 @@ public:
   LineType parseLine() {
     if (!CurrentToken)
       return LT_Invalid;
+    if (IsCpp && Line.startsWith(tok::l_square, tok::l_square))
+      markExpansionAttributes();
     NonTemplateLess.clear();
     if (!Line.InMacroBody && CurrentToken->is(tok::hash)) {
       // We were not yet allowed to use C++17 optional when this was being
