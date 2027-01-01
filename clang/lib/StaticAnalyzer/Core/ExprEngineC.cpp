@@ -727,9 +727,15 @@ void ExprEngine::VisitGuardedExpr(const Expr *Ex,
       if (const OpaqueValueExpr *OpaqueEx = dyn_cast<OpaqueValueExpr>(L))
         L = OpaqueEx->getSourceExpr();
 
-      // If the last expression in the predecessor block matches true or false
-      // subexpression, get its the value.
-      if (ValEx == L->IgnoreParens() || ValEx == R->IgnoreParens()) {
+      // For an instantiated pack index the CFG emits the selected element.
+      auto MatchesArm = [ValEx](const Expr *Arm) {
+        Arm = Arm->IgnoreParens();
+        if (const auto *PIE = dyn_cast<PackIndexingExpr>(Arm);
+            PIE && !PIE->isInstantiationDependent())
+          Arm = PIE->getSelectedExpr();
+        return ValEx == Arm;
+      };
+      if (MatchesArm(L) || MatchesArm(R)) {
         hasValue = true;
         V = SrcState->getSVal(ValEx, SF);
       }
