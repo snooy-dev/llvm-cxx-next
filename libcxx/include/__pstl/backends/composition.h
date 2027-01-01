@@ -18,6 +18,7 @@
 #include <__algorithm/for_each_n.h>
 #include <__algorithm/is_sorted.h>
 #include <__algorithm/mismatch.h>
+#include <__algorithm/replace_copy_if.h>
 #include <__config>
 #include <__functional/identity.h>
 #include <__functional/not_fn.h>
@@ -36,6 +37,8 @@
 #include <__pstl/backend_fwd.h>
 #include <__pstl/dispatch.h>
 #include <__type_traits/desugars_to.h>
+#include <__type_traits/is_same.h>
+#include <__type_traits/is_trivially_assignable.h>
 #include <__utility/empty.h>
 #include <__utility/forward.h>
 #include <__utility/move.h>
@@ -788,29 +791,35 @@ struct __reduce<__composition_backend_tag, _ExecutionPolicy> {
 template <class _ExecutionPolicy>
 struct __replace_copy_if<__composition_backend_tag, _ExecutionPolicy> {
   template <class _Policy, class _ForwardIterator, class _ForwardOutIterator, class _Pred, class _Tp>
-  [[nodiscard]] optional<__empty>
+  [[nodiscard]] optional<_ForwardOutIterator>
   operator()(_Policy&& __policy,
              _ForwardIterator __first,
              _ForwardIterator __last,
              _ForwardOutIterator __out_it,
              _Pred&& __pred,
              _Tp const& __new_value) const noexcept {
-    using _Transform = __dispatch<__transform, __current_configuration, _ExecutionPolicy>;
-    using _Ref       = __iterator_reference<_ForwardIterator>;
-    auto __res =
-        _Transform()(__policy, std::move(__first), std::move(__last), std::move(__out_it), [&](_Ref __element) {
-          return __pred(__element) ? __new_value : __element;
-        });
-    if (__res == nullopt)
-      return nullopt;
-    return __empty{};
+    using _Ref    = __iterator_reference<_ForwardIterator>;
+    using _OutRef = __iterator_reference<_ForwardOutIterator>;
+    // [alg.replace] specifies two separate assignments. Only use a conditional expression
+    // when binding the input to const _Tp& preserves the assignment.
+    if constexpr (is_same_v<_Ref, const _Tp&> || (is_same_v<_Ref, _Tp&> && is_trivially_assignable_v<_OutRef, _Ref> &&
+                                                  is_trivially_assignable_v<_OutRef, const _Tp&>)) {
+      using _Transform = __dispatch<__transform, __current_configuration, _ExecutionPolicy>;
+      return _Transform()(
+          __policy, std::move(__first), std::move(__last), std::move(__out_it), [&](_Ref __element) -> const _Tp& {
+            return __pred(__element) ? __new_value : __element;
+          });
+    } else {
+      return std::replace_copy_if(
+          std::move(__first), std::move(__last), std::move(__out_it), std::forward<_Pred>(__pred), __new_value);
+    }
   }
 };
 
 template <class _ExecutionPolicy>
 struct __replace_copy<__composition_backend_tag, _ExecutionPolicy> {
   template <class _Policy, class _ForwardIterator, class _ForwardOutIterator, class _Tp>
-  [[nodiscard]] optional<__empty>
+  [[nodiscard]] optional<_ForwardOutIterator>
   operator()(_Policy&& __policy,
              _ForwardIterator __first,
              _ForwardIterator __last,

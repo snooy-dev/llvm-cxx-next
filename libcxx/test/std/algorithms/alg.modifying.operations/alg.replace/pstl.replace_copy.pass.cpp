@@ -46,6 +46,25 @@ struct Test {
       assert(base(ret) == a.data());
     }
 
+    {
+      struct Output {
+        int value;
+        Output& operator=(int& input) {
+          value = input;
+          return *this;
+        }
+        Output& operator=(const int& replacement) {
+          value = -replacement;
+          return *this;
+        }
+      };
+      int a[]       = {1, 2};
+      Output out[2] = {};
+      auto ret      = std::replace_copy(policy, Iter(a), Iter(a + 2), out, 2, 3);
+      assert(ret == out + 2);
+      assert(out[0].value == 1 && out[1].value == -3);
+    }
+
     { // non-empty range without a match works
       std::array a = {1, 2};
       std::array<int, a.size()> out;
