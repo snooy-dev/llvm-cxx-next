@@ -245,6 +245,14 @@ template <nothrow-forward-range ForwardRange, class T = range_value_t<ForwardRan
 constexpr borrowed_iterator_t<ForwardRange> // since C++20, constexpr since C++26
 uninitialized_fill(ForwardRange&& range, const T& x);
 
+template <execution-policy Ep, nothrow-random-access-iterator I, nothrow-sized-sentinel-for<I> S, class T>
+  requires constructible_from<iter_value_t<I>, const T&>
+I uninitialized_fill(Ep&& exec, I first, S last, const T& x); // since C++26
+
+template <execution-policy Ep, nothrow-sized-random-access-range R, class T>
+  requires constructible_from<range_value_t<R>, const T&>
+borrowed_iterator_t<R> uninitialized_fill(Ep&& exec, R&& r, const T& x); // since C++26
+
 }
 
 template <class ForwardIterator, class Size, class T = iterator_traits<ForwardIterator>::value_type> // default since C++26
@@ -261,6 +269,10 @@ template <nothrow-forward-iterator ForwardIterator, class T = iter_value_t<Forwa
   requires constructible_from<iter_value_t<ForwardIterator>, const T&>
 constexpr ForwardIterator // since C++20, constexpr since C++26
 uninitialized_fill_n(ForwardIterator first, iter_difference_t<ForwardIterator> n, const T& x);
+
+template <execution-policy Ep, nothrow-random-access-iterator I, class T>
+  requires constructible_from<iter_value_t<I>, const T&>
+I uninitialized_fill_n(Ep&& exec, I first, iter_difference_t<I> n, const T& x); // since C++26
 
 }
 

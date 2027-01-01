@@ -142,7 +142,7 @@ __uninitialized_fill_n(_ForwardIterator __first, _Size __n, const _Tp& __x) {
   _ForwardIterator __idx = __first;
   auto __guard           = std::__make_exception_guard([&] { std::__destroy(__first, __idx); });
   for (; __n > 0; ++__idx, (void)--__n)
-    ::new (static_cast<void*>(std::addressof(*__idx))) _ValueType(__x);
+    ::new (const_cast<void*>(static_cast<const volatile void*>(std::addressof(*__idx)))) _ValueType(__x);
   __guard.__complete();
 
   return __idx;
