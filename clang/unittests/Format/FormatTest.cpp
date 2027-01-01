@@ -2517,6 +2517,25 @@ TEST_F(FormatTest, ExpansionStatementAttributes) {
                Style);
 }
 
+TEST_F(FormatTest, WrappedExpansionStatementAttributes) {
+  auto Style = getLLVMStyleWithColumns(32);
+  Style.Standard = FormatStyle::LS_Cpp26;
+  auto CheckStable = [&](StringRef Code) {
+    const auto Once = format(Code, Style);
+    EXPECT_EQ(Once, format(Once, Style));
+    EXPECT_EQ(0, ReplacementCount);
+  };
+  CheckStable("constexpr int f(){int s=0;[[/*hint*/ likely]] template "
+              "for(auto x:{1}){s+=x;}return s;}\nstatic_assert(f()==1);\n");
+
+  Style.ColumnLimit = 36;
+  Style.BreakAfterOpenBracketLoop = true;
+  Style.BreakBeforeCloseBracketLoop = true;
+  CheckStable("constexpr int f(){int n=0;[[,]] [[/*second*/ likely]] "
+              "template /*key*/ for /*head*/ (int x:{2,3}){n=n*10+x;}"
+              "return n;}\nstatic_assert(f()==23);\n");
+}
+
 TEST_F(FormatTest, CommentsAroundForParen) {
   auto Style = getLLVMStyle();
   Style.BreakAfterOpenBracketLoop = true;
