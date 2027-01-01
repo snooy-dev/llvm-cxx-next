@@ -210,6 +210,39 @@ TEST(HighlightsTest, All) {
   }
 }
 
+TEST(HighlightsTest, EnumeratingExpansion) {
+  const char *Tests[] = {
+      R"cpp(
+        int [[^foo]]();
+        void f() {
+          auto value = [[^foo]]();
+          template for (auto item : {[[^foo]](), [[^foo]]()}) {}
+        }
+      )cpp",
+      R"cpp(
+        void f(int [[^seed]]) {
+          template for (auto a : {1, 2}) {
+            template for (auto b : {$read[[^seed]]}) {}
+          }
+        }
+      )cpp",
+      R"cpp(
+        #define UPDATE(x) ((x) = (x) + 1)
+        void f(int [[^seed]]) {
+          template for (auto item : {UPDATE($write[[^seed]])}) {}
+        }
+      )cpp",
+  };
+  for (const char *Test : Tests) {
+    Annotations T(Test);
+    auto TU = TestTU::withCode(T.code());
+    TU.ExtraArgs.push_back("-std=c++26");
+    auto AST = TU.build();
+    for (auto Pos : T.points())
+      EXPECT_THAT(findDocumentHighlights(AST, Pos), highlightsFrom(T)) << Pos;
+  }
+}
+
 TEST(HighlightsTest, ControlFlow) {
   const char *Tests[] = {
       R"cpp(
