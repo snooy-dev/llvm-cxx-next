@@ -20,6 +20,8 @@ int main(int, char**) {
   TEST_LIBCPP_ASSERT_FAILURE(v.back(), "inplace_vector::back called on an empty vector");
   TEST_LIBCPP_ASSERT_FAILURE(v[0], "inplace_vector::operator[] index out of bounds");
   TEST_LIBCPP_ASSERT_FAILURE(v.pop_back(), "inplace_vector::pop_back called on an empty vector");
+  TEST_LIBCPP_ASSERT_FAILURE(v.emplace(v.cbegin() + 1, 1), "inplace_vector::emplace called with invalid position");
+  TEST_LIBCPP_ASSERT_FAILURE(v.insert(v.cbegin() + 1, 0, 1), "inplace_vector::insert called with invalid position");
   v.push_back(1);
   TEST_LIBCPP_ASSERT_FAILURE(
       v.erase(v.cend()), "inplace_vector::erase(iterator) called with a non-dereferenceable iterator");
