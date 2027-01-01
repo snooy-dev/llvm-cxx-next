@@ -86,8 +86,11 @@ in a future version of Clang.
 
 - Under the Itanium C++ ABI, Clang now mangles non-value-dependent pack
   indices in types by value. For example, `T...[1U]` and `T...[2 - 1]`
-  now use the encoding of `T...[1]`. Rebuild translation units that share
-  affected template specializations together.
+  now use the encoding of `T...[1]`. For these indices, Clang encodes
+  partially substituted packs as a vendor type named `type_pack` so that
+  different pack arguments produce distinct symbols. This encoding is
+  provisional. Rebuild translation units that share affected template
+  specializations together.
 
 - Clang now correctly mangles ``new std::initializer_list<T>{...}``
   expressions under the Itanium C++ ABI. Previous versions emitted a duplicate

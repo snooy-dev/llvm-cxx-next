@@ -6408,11 +6408,15 @@ static ExprResult BuildConvertedConstantExpression(Sema &S, Expr *From,
   if (Result.isInvalid())
     return Result;
 
+  // An enclosing expansion can expand a pack in a template argument or
+  // pack index, even when the index is not value-dependent.
+  bool AllowUnexpandedPack = IsTemplateArgument || CCE == CCEKind::PackIndex;
+
   // C++2a [intro.execution]p5:
   //   A full-expression is [...] a constant-expression [...]
   Result = S.ActOnFinishFullExpr(Result.get(), From->getExprLoc(),
                                  /*DiscardedValue=*/false, /*IsConstexpr=*/true,
-                                 IsTemplateArgument);
+                                 AllowUnexpandedPack);
   if (Result.isInvalid())
     return Result;
 
