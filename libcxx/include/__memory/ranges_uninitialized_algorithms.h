@@ -26,6 +26,12 @@
 #include <__type_traits/remove_reference.h>
 #include <__utility/move.h>
 
+#if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+#  include <__execution/is_execution_policy.h>
+#  include <__iterator/distance.h>
+#  include <__type_traits/remove_cvref.h>
+#endif
+
 #if !defined(_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER)
 #  pragma GCC system_header
 #endif
@@ -115,6 +121,17 @@ inline constexpr auto uninitialized_value_construct_n = __uninitialized_value_co
 
 // uninitialized_fill
 
+#  if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+
+// The serial fallback must terminate on exceptions from element construction, even for execution::seq.
+template <class _Iter, class _Tp>
+_Iter __uninitialized_fill_n_with_policy(_Iter&& __first, iter_difference_t<_Iter> __n, const _Tp& __x) noexcept {
+  using _ValueType = remove_reference_t<iter_reference_t<_Iter>>;
+  return std::__uninitialized_fill_n<_ValueType>(std::move(__first), __n, __x);
+}
+
+#  endif // _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+
 struct __uninitialized_fill {
 #  if _LIBCPP_STD_VER >= 26
   template <__nothrow_forward_iterator _ForwardIterator,
@@ -140,6 +157,26 @@ struct __uninitialized_fill {
   operator()(_ForwardRange&& __range, const _Tp& __x) const {
     return (*this)(ranges::begin(__range), ranges::end(__range), __x);
   }
+
+#  if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+  template <class _ExecutionPolicy,
+            __nothrow_random_access_iterator _Iter,
+            __nothrow_sized_sentinel_for<_Iter> _Sent,
+            class _Tp>
+    requires is_execution_policy_v<remove_cvref_t<_ExecutionPolicy>> &&
+             constructible_from<iter_value_t<_Iter>, const _Tp&>
+  _Iter operator()(_ExecutionPolicy&&, _Iter __first, _Sent __last, const _Tp& __x) const {
+    auto __n = __last - __first;
+    return ranges::__uninitialized_fill_n_with_policy(std::move(__first), __n, __x);
+  }
+
+  template <class _ExecutionPolicy, __nothrow_sized_random_access_range _Range, class _Tp>
+    requires is_execution_policy_v<remove_cvref_t<_ExecutionPolicy>> &&
+             constructible_from<range_value_t<_Range>, const _Tp&>
+  borrowed_iterator_t<_Range> operator()(_ExecutionPolicy&&, _Range&& __range, const _Tp& __x) const {
+    return ranges::__uninitialized_fill_n_with_policy(ranges::begin(__range), ranges::distance(__range), __x);
+  }
+#  endif // _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
 };
 
 inline namespace __cpo {
@@ -160,6 +197,15 @@ struct __uninitialized_fill_n {
     using _ValueType = remove_reference_t<iter_reference_t<_ForwardIterator>>;
     return std::__uninitialized_fill_n<_ValueType>(std::move(__first), __n, __x);
   }
+
+#  if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+  template <class _ExecutionPolicy, __nothrow_random_access_iterator _Iter, class _Tp>
+    requires is_execution_policy_v<remove_cvref_t<_ExecutionPolicy>> &&
+             constructible_from<iter_value_t<_Iter>, const _Tp&>
+  _Iter operator()(_ExecutionPolicy&&, _Iter __first, iter_difference_t<_Iter> __n, const _Tp& __x) const {
+    return ranges::__uninitialized_fill_n_with_policy(std::move(__first), __n, __x);
+  }
+#  endif // _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
 };
 
 inline namespace __cpo {
