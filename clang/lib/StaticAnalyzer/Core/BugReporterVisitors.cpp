@@ -2106,6 +2106,10 @@ static const Expr *peelOffOuterExpr(const Expr *Ex, const ExplodedNode *N) {
     return peelOffOuterExpr(FE->getSubExpr(), N);
   if (const auto *OVE = dyn_cast<OpaqueValueExpr>(Ex))
     return peelOffOuterExpr(OVE->getSourceExpr(), N);
+  // Match the selected expression in the CFG so the tracker can find its node.
+  if (const auto *PIE = dyn_cast<PackIndexingExpr>(Ex);
+      PIE && !PIE->isInstantiationDependent())
+    return peelOffOuterExpr(PIE->getSelectedExpr(), N);
   if (const auto *POE = dyn_cast<PseudoObjectExpr>(Ex)) {
     const auto *PropRef = dyn_cast<ObjCPropertyRefExpr>(POE->getSyntacticForm());
     if (PropRef && PropRef->isMessagingGetter()) {

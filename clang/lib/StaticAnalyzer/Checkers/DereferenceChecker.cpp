@@ -11,6 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprObjC.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/StaticAnalyzer/Checkers/BuiltinCheckerRegistration.h"
@@ -98,6 +99,9 @@ void DereferenceChecker::AddDerefSource(raw_ostream &os,
                                         const ProgramState *state,
                                         const StackFrame *SF, bool loadedFrom) {
   Ex = Ex->IgnoreParenLValueCasts();
+  if (const auto *PIE = dyn_cast<PackIndexingExpr>(Ex);
+      PIE && !PIE->isInstantiationDependent())
+    Ex = PIE->getSelectedExpr();
   switch (Ex->getStmtClass()) {
     default:
       break;
