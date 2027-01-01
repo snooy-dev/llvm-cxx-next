@@ -172,6 +172,29 @@ TEST(RecursiveASTVisitorTest, EnumDeclWithBase) {
                           VisitEvent::EndTraverseEnum));
 }
 
+TEST(RecursiveASTVisitorTest, EnumeratingExpansion) {
+  struct Visitor : RecursiveASTVisitor<Visitor> {
+    std::vector<std::string> Names;
+    bool VisitDeclRefExpr(DeclRefExpr *E) {
+      Names.push_back(E->getDecl()->getNameAsString());
+      return true;
+    }
+  } V;
+  ASSERT_TRUE(tooling::runToolOnCodeWithArgs(
+      std::make_unique<ProcessASTAction>(
+          [&](ASTContext &Ctx) { V.TraverseAST(Ctx); }),
+      R"cpp(
+        void f(int x, int y) {
+          template for (auto item : {x, y}) {
+            auto copy = item;
+            (void)copy;
+          }
+        }
+      )cpp",
+      {"-std=c++26"}));
+  EXPECT_THAT(V.Names, ElementsAre("x", "y", "item", "copy"));
+}
+
 TEST(RecursiveASTVisitorTest, InterfaceDeclWithProtocols) {
   // Check interface and its protocols are visited.
   llvm::StringRef Code = R"cpp(
