@@ -15224,7 +15224,8 @@ static QualType getCommonNonSugarTypeNode(const ASTContext &Ctx, const Type *X,
     [[maybe_unused]] const auto *DY = cast<PackIndexingType>(Y);
     assert(DX->isDependentType());
     assert(DY->isDependentType());
-    assert(Ctx.hasSameExpr(DX->getIndexExpr(), DY->getIndexExpr()));
+    assert(!DX->getIndexExpr()->isValueDependent() ||
+           Ctx.hasSameExpr(DX->getIndexExpr(), DY->getIndexExpr()));
     return QualType(DX, 0);
   }
   case Type::DependentName: {

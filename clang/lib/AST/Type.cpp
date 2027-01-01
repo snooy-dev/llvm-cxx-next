@@ -4550,7 +4550,8 @@ PackIndexingType::PackIndexingType(QualType Canonical, QualType Pattern,
 }
 
 UnsignedOrNone PackIndexingType::getSelectedIndex() const {
-  if (isInstantiationDependentType())
+  // The selected type can still be dependent when the index is known.
+  if (!isFullySubstituted() || getIndexExpr()->isValueDependent())
     return std::nullopt;
   // Should only be not a constant for error recovery.
   ConstantExpr *CE = dyn_cast<ConstantExpr>(getIndexExpr());
@@ -4596,8 +4597,13 @@ void PackIndexingType::Profile(llvm::FoldingSetNodeID &ID,
                                const ASTContext &Context, QualType Pattern,
                                Expr *E, bool FullySubstituted,
                                ArrayRef<QualType> Expansions) {
+  // CWG3027: Compare non-value-dependent indices by their converted values.
+  ID.AddBoolean(E->isValueDependent());
+  if (E->isValueDependent())
+    E->Profile(ID, Context, true);
+  else
+    cast<ConstantExpr>(E)->getResultAsAPSInt().Profile(ID);
 
-  E->Profile(ID, Context, true);
   ID.AddBoolean(FullySubstituted);
   if (!Expansions.empty()) {
     ID.AddInteger(Expansions.size());

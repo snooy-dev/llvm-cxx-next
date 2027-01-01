@@ -4554,10 +4554,23 @@ void CXXNameMangler::mangleType(const PackExpansionType *T) {
 }
 
 void CXXNameMangler::mangleType(const PackIndexingType *T) {
-  // <type>  ::= Dy <type> <expression>  # pack indexing type (C++23)
+  // <type>  ::= Dy <type> <expression>  # pack indexing type (C++26)
   Out << "Dy";
   mangleType(T->getPattern());
-  mangleExpression(T->getIndexExpr());
+  const Expr *Index = T->getIndexExpr();
+  if (Index->isValueDependent()) {
+    mangleExpression(Index);
+    return;
+  }
+
+  // CWG3027: The canonical type can carry any spelling of the same index.
+  // Preserve the encoding of unsuffixed int literals when possible.
+  auto Value = cast<ConstantExpr>(Index)->getResultAsAPSInt();
+  ASTContext &Ctx = getASTContext();
+  QualType Ty = Ctx.isRepresentableIntegerValue(Value, Ctx.IntTy)
+                    ? Ctx.IntTy
+                    : Ctx.getSizeType();
+  mangleIntegerLiteral(Ty, Value);
 }
 
 void CXXNameMangler::mangleType(const ObjCInterfaceType *T) {

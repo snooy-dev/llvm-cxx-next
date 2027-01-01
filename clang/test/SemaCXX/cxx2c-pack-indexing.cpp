@@ -404,3 +404,21 @@ void test() {
   // expected-note@#GH232220-f {{candidate template ignored: substitution failure [with T = <int>]: invalid index 1 for pack 'T' of size 1}}
 }
 } // namespace GH232220
+
+namespace GH246835 {
+template<int I, class... T> using Large = T...[0xffffffffU + sizeof(I) - sizeof(int)];
+// expected-error@-1 {{invalid index 4294967295 for pack 'T' of size 1}}
+using A = Large<0, int>;
+// expected-note@-1 {{in instantiation of template type alias 'Large' requested here}}
+
+template<class... T> using HighBit = T...[0x8000000000000000ULL];
+// expected-error@-1 {{invalid index 9223372036854775808 for pack 'T' of size 1}}
+using B = HighBit<int>;
+// expected-note@-1 {{in instantiation of template type alias 'HighBit' requested here}}
+} // namespace GH246835
+
+namespace GH249289 {
+template<class... T> using First = T...[0];
+template<class U> using Function = First<auto() -> U>;
+static_assert(__is_same(Function<int>, int()));
+} // namespace GH249289

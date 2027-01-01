@@ -32,3 +32,15 @@ void fn() {
     baz<0, int>(0);
 }
 }
+
+namespace CWG3027 {
+template<class... T> using Earlier = T...[1U];
+
+template<class... T> int get(T...[1] x) { return x; }
+template<class... T> int other(T...[2 - 1] x) { return x; }
+
+// CHECK-DAG: define {{.*}} @_ZN7CWG30273getIJsiEEEiDyT_Li1E(
+// CHECK-DAG: define {{.*}} @_ZN7CWG30275otherIJsiEEEiDyT_Li1E(
+template int get<short, int>(int);
+template int other<short, int>(int);
+} // namespace CWG3027
