@@ -422,3 +422,14 @@ template<class... T> using First = T...[0];
 template<class U> using Function = First<auto() -> U>;
 static_assert(__is_same(Function<int>, int()));
 } // namespace GH249289
+
+namespace OuterExpansion {
+template <class...> struct Pack {};
+template <class... T> struct A {
+  template <int... I> using X = Pack<T...[sizeof(I) - sizeof(int)]...>;
+  template <int... I> using Missing = Pack<T...[sizeof(I) - sizeof(int)]>;
+  // expected-error@-1 {{declaration type contains unexpanded parameter pack 'I'}}
+};
+static_assert(__is_same(A<int>::X<1, 2>, Pack<int, int>));
+static_assert(__is_same(A<int>::X<>, Pack<>));
+} // namespace OuterExpansion

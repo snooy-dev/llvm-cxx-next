@@ -17,11 +17,19 @@ V...[I] bar() {return {};}
 template <int I, typename... T>
 using First = T...[0];
 
-// CHECK-LABEL: define {{.*}} @_ZN8GH1120033bazILi0EJiEEEvDy_SUBSTPACK_Li0E
-// FIXME: handle indexing of partially substituted packs
+template <int I, typename... T>
+using Other = T...[0U];
+
+// CHECK-LABEL: define {{.*}} @_ZN8GH1120033bazILi0EJiEEEvDyu9type_packIiDpT0_ELi0E(
+// CHECK-LABEL: define {{.*}} @_ZN8GH1120033bazILi0EJiEEEvDyu9type_packIlDpT0_ELi0E(
 template <int I, typename...V>
 void baz(First<I, int, V...>){};
+template <int I, typename... V>
+void baz(Other<I, long, V...>) {}
 
+// CHECK-LABEL: define {{.*}} @_ZN8GH1120035twiceILi0EJiEEEvDyu9type_packIDpT0_ELi0ES4_(
+template <int I, typename... V>
+void twice(First<I, V...>, Other<I, V...>) {}
 
 void fn() {
     foo<0, 0, 0>();
@@ -30,6 +38,8 @@ void fn() {
     bar<0, int, long>();
     bar<1, int, long>();
     baz<0, int>(0);
+    baz<0, int>(0L);
+    twice<0, int>(0, 0);
 }
 }
 
