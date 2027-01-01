@@ -153,7 +153,14 @@ public:
   }
 
   bool startsWithExpansionStatement() const {
-    return startsWith(tok::kw_template, tok::kw_for);
+    const auto *Tok = getFirstNonComment();
+    while (Tok && Tok->is(TT_AttributeLSquare) && Tok->MatchingParen)
+      Tok = Tok->MatchingParen->getNextNonComment();
+    return Tok && Tok->startsSequence(tok::kw_template, tok::kw_for);
+  }
+
+  bool startsWithForLoop() const {
+    return startsWith(tok::kw_for) || startsWithExpansionStatement();
   }
 
   /// \c true if this line starts a namespace definition.

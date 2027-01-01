@@ -2452,6 +2452,61 @@ TEST_F(FormatTest, ExpansionStatements) {
                Style);
 }
 
+TEST_F(FormatTest, ExpansionStatementHeaders) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  verifyFormat("void f() {\n"
+               "  template /*key*/ for /*range*/ (auto &&i : values) {\n"
+               "    use(i);\n"
+               "  }\n"
+               "  work();\n"
+               "}",
+               "void f(){template/*key*/for/*range*/(auto&&i:values){use(i);}"
+               "work();}",
+               Style);
+  verifyFormat("[[likely]] template for (auto i : values) {\n"
+               "  use(i);\n"
+               "}",
+               Style);
+
+  Style.ColumnLimit = 40;
+  verifyFormat("template for (int first = foo(),\n"
+               "                  second = bar();\n"
+               "              auto i : values) {\n"
+               "  body();\n"
+               "}",
+               Style);
+
+  Style.BreakAfterOpenBracketLoop = true;
+  Style.BreakBeforeCloseBracketLoop = true;
+  verifyFormat("template for /*range*/ (\n"
+               "    auto element : very_long_sequence\n"
+               ") {\n"
+               "  use(element);\n"
+               "}",
+               Style);
+  verifyFormat("template for /*range*/ ( // entry\n"
+               "    auto i : values\n"
+               ") {\n"
+               "  use(i);\n"
+               "}",
+               Style);
+}
+
+TEST_F(FormatTest, CommentsAroundForParen) {
+  auto Style = getLLVMStyle();
+  Style.BreakAfterOpenBracketLoop = true;
+  verifyFormat("for /*keep*/ (auto &&i : a) {\n"
+               "  ++i;\n"
+               "}",
+               Style);
+  verifyFormat("for ( // entry\n"
+               "    auto &&i : a) {\n"
+               "  ++i;\n"
+               "}",
+               "for ( // entry\nauto&&i:a){++i;}", Style);
+}
+
 TEST_F(FormatTest, ForEachLoops) {
   FormatStyle Style = getLLVMStyle();
   EXPECT_EQ(Style.AllowShortBlocksOnASingleLine, FormatStyle::SBS_Never);

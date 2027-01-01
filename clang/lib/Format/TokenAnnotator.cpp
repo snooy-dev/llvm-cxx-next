@@ -28,8 +28,8 @@ namespace {
 /// Returns \c true if the line starts with a token that can start a statement
 /// with an initializer.
 static bool startsWithInitStatement(const AnnotatedLine &Line) {
-  return Line.startsWith(tok::kw_for) || Line.startsWithExpansionStatement() ||
-         Line.startsWith(tok::kw_if) || Line.startsWith(tok::kw_switch);
+  return Line.startsWithForLoop() || Line.startsWith(tok::kw_if) ||
+         Line.startsWith(tok::kw_switch);
 }
 
 /// Returns \c true if the token can be used as an identifier in
@@ -405,8 +405,7 @@ private:
     } else if (!Line.MustBeDeclaration &&
                (!Line.InPPDirective || (Line.InMacroBody && !Scopes.empty()))) {
       bool IsForOrCatch =
-          OpeningParen.Previous &&
-          OpeningParen.Previous->isOneOf(tok::kw_for, tok::kw_catch);
+          PrevNonComment && PrevNonComment->isOneOf(tok::kw_for, tok::kw_catch);
       Contexts.back().IsExpression = !IsForOrCatch;
     }
 
@@ -1529,6 +1528,8 @@ private:
       }
       if (IsCpp && CurrentToken && CurrentToken->is(tok::kw_co_await))
         next();
+      if (IsCpp && CurrentToken && CurrentToken->is(tok::comment))
+        skipToNextNonComment();
       Contexts.back().ColonIsForRangeExpr = true;
       if (!CurrentToken || CurrentToken->isNot(tok::l_paren))
         return false;
@@ -4696,7 +4697,7 @@ unsigned TokenAnnotator::splitPenalty(const AnnotatedLine &Line,
     return Style.PenaltyBreakScopeResolution;
   if (Right.isOneOf(TT_StartOfName, TT_FunctionDeclarationName,
                     tok::kw_operator)) {
-    if (Line.startsWith(tok::kw_for) && Right.PartOfMultiVariableDeclStmt)
+    if (Line.startsWithForLoop() && Right.PartOfMultiVariableDeclStmt)
       return 3;
     if (Left.is(TT_StartOfName))
       return 110;
@@ -4765,7 +4766,7 @@ unsigned TokenAnnotator::splitPenalty(const AnnotatedLine &Line,
   }
 
   // In for-loops, prefer breaking at ',' and ';'.
-  if (Line.startsWith(tok::kw_for) && Left.is(tok::equal))
+  if (Line.startsWithForLoop() && Left.is(tok::equal))
     return 4;
 
   // In Objective-C method expressions, prefer breaking before "param:" over
@@ -6656,7 +6657,7 @@ bool TokenAnnotator::canBreakBefore(const AnnotatedLine &Line,
       Next = Next->Next;
     if (Next && Next->is(tok::l_paren))
       return false;
-    const FormatToken *Previous = Right.MatchingParen->Previous;
+    const FormatToken *Previous = Right.MatchingParen->getPreviousNonComment();
     if (!Previous)
       return false;
     if (Previous->isIf())
