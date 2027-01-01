@@ -1461,6 +1461,24 @@ TEST(RenameTest, IndexMergeMainFile) {
 #endif
 }
 
+TEST(RenameTest, EnumeratingExpansion) {
+  Annotations Code(R"cpp(
+    void f(int [[se^ed]]) {
+      template for (auto item : {[[se^ed]], [[seed]], 3L}) {
+        (void)(item + [[se^ed]]);
+      }
+    }
+  )cpp");
+  auto TU = TestTU::withCode(Code.code());
+  TU.ExtraArgs.push_back("-std=c++26");
+  auto AST = TU.build();
+  for (auto Pos : Code.points()) {
+    auto Result = rename({Pos, "value", AST, testPath(TU.Filename)});
+    ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError()) << Pos;
+    EXPECT_EQ(Result->LocalChanges, Code.ranges()) << Pos;
+  }
+}
+
 TEST(RenameTest, MainFileReferencesOnly) {
   // filter out references not from main file.
   llvm::StringRef Test =

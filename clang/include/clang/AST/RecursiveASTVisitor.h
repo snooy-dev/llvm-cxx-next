@@ -1920,6 +1920,8 @@ DEF_TRAVERSE_DECL(CXXExpansionStmtDecl, {
     TRY_TO(TraverseStmt(D->getInstantiations()));
 
   TRY_TO(TraverseStmt(D->getExpansionPattern()));
+  // The pattern already visits the declarations in this context.
+  ShouldVisitChildren = false;
 })
 
 DEF_TRAVERSE_DECL(OMPThreadPrivateDecl, {
@@ -2478,9 +2480,17 @@ template <typename Derived>
 bool RecursiveASTVisitor<Derived>::TraverseVarHelper(VarDecl *D) {
   TRY_TO(TraverseDeclaratorHelper(D));
   // Default params are taken care of when we traverse the ParmVarDecl.
-  if (!isa<ParmVarDecl>(D) &&
-      (!D->isCXXForRangeDecl() || getDerived().shouldVisitImplicitCode()))
+  if (isa<ParmVarDecl>(D))
+    return true;
+  if (!D->isCXXForRangeDecl() || getDerived().shouldVisitImplicitCode()) {
     TRY_TO(TraverseStmt(D->getInit()));
+  } else if (Expr *Init = D->getInit()) {
+    // An enumerating expansion spells the list, but not the selection index.
+    // Destructuring expansions synthesize the list as well.
+    auto *Select = dyn_cast<CXXExpansionSelectExpr>(Init->IgnoreImpCasts());
+    if (Select && Select->getRangeExpr()->isExplicit())
+      TRY_TO(TraverseStmt(Select->getRangeExpr()));
+  }
   return true;
 }
 
