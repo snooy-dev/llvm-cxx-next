@@ -107,3 +107,57 @@ void tupleBindingControl() {
   clang_analyzer_eval(ordinary(p) == 7); // expected-warning {{TRUE}}
   clang_analyzer_eval(p.order == 12);    // expected-warning {{TRUE}}
 }
+
+// Instantiating the class fixes the pack but leaves the index dependent.
+template <class... T> struct Elements {
+  template <unsigned I> static T...[I] &get(T &...p) {
+    return p...[I];
+  }
+
+  template <unsigned I> static int load(T...[I] p) {
+    return *p; // expected-warning {{Dereference of null pointer (loaded from variable 'p')}}
+  }
+};
+
+void selectedTypeBad() {
+  Elements<long, int *>::load<1>(nullptr);
+}
+
+void selectedTypeGood() {
+  int x = 5;
+  clang_analyzer_eval(Elements<int *, long>::load<0>(&x) == 5); // expected-warning {{TRUE}}
+}
+
+void selectedReference() {
+  int x = 0;
+  int *p = nullptr;
+  using E = Elements<int, int *>;
+  E::get<1>(x, p) = &x;
+  clang_analyzer_eval(p == &x); // expected-warning {{TRUE}}
+  *p = 42;
+  clang_analyzer_eval(E::get<0>(x, p) == 42); // expected-warning {{TRUE}}
+}
+
+template <class... T> auto last(T... p) {
+  return p...[sizeof...(p) - 1];
+}
+
+void symbolic(int *a, int *b) {
+  if (a == b)
+    return;
+  int *p = last(a, b);
+  clang_analyzer_eval(p == b); // expected-warning {{TRUE}}
+  clang_analyzer_eval(p != a); // expected-warning {{TRUE}}
+}
+
+template <unsigned I, int &...R> void write() {
+  R...[I] = 42;
+}
+
+int first, secondValue;
+void referenceArguments() {
+  first = secondValue = 0;
+  write<1, first, secondValue>();
+  clang_analyzer_eval(first == 0);        // expected-warning {{TRUE}}
+  clang_analyzer_eval(secondValue == 42); // expected-warning {{TRUE}}
+}
