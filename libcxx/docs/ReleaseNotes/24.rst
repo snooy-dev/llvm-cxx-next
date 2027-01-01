@@ -86,6 +86,10 @@ C++29
 Improvements and New Features
 -----------------------------
 
+- In C++26, ``-fexperimental-library`` enables the P3179R9 execution-policy overloads of
+  ``std::ranges::uninitialized_fill`` and ``std::ranges::uninitialized_fill_n``. They run sequentially
+  for all policies and require a typed fill value. Other parallel range algorithms remain outside this change.
+
 - ``basic_filebuf`` now supports files larger than 2GB on 32-bit AIX and 32-bit glibc targets.
 
 - Reduction algorithms (``std::reduce`` and ``std::transform_reduce``) are now up to ~4X faster when reducing

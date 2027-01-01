@@ -54,6 +54,20 @@ concept __nothrow_forward_iterator =
 template <class _Rp>
 concept __nothrow_forward_range = __nothrow_input_range<_Rp> && __nothrow_forward_iterator<iterator_t<_Rp>>;
 
+#  if _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+
+template <class _Ip>
+concept __nothrow_random_access_iterator = __nothrow_forward_iterator<_Ip> && random_access_iterator<_Ip>;
+
+template <class _Sp, class _Ip>
+concept __nothrow_sized_sentinel_for = __nothrow_sentinel_for<_Sp, _Ip> && sized_sentinel_for<_Sp, _Ip>;
+
+template <class _Rp>
+concept __nothrow_sized_random_access_range =
+    __nothrow_input_range<_Rp> && __nothrow_random_access_iterator<iterator_t<_Rp>> && sized_range<_Rp>;
+
+#  endif // _LIBCPP_STD_VER >= 26 && _LIBCPP_HAS_EXPERIMENTAL_PSTL
+
 } // namespace ranges
 
 #endif // _LIBCPP_STD_VER >= 20
