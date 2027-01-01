@@ -1335,6 +1335,24 @@ private:
     return true;
   }
 
+  // Before 'template for', [[...]] is unambiguously an attribute even if
+  // the list starts with a comment or a comma, or is empty.
+  static void markExpansionAttributes(FormatToken *Last) {
+    auto *End = Last;
+    while (End && End->endsSequence(tok::r_square, tok::r_square)) {
+      auto *Start = End->MatchingParen;
+      if (!Start || !Start->startsSequence(tok::l_square, tok::l_square))
+        break;
+      Start->setType(TT_AttributeLSquare);
+      auto *Inner = Start->getNextNonComment();
+      if (Inner->is(TT_ArrayInitializerLSquare))
+        Inner->setType(TT_Unknown);
+      End->setType(TT_AttributeRSquare);
+      End->EndsCppAttributeGroup = End == Last;
+      End = Start->getPreviousNonComment();
+    }
+  }
+
   bool consumeToken() {
     if (IsCpp) {
       const auto *Prev = CurrentToken->getPreviousNonComment();
@@ -1778,7 +1796,15 @@ private:
       parseConditional();
       break;
     case tok::kw_template:
-      parseTemplateDeclaration();
+      if (IsCpp && Next && Next->is(tok::kw_for)) {
+        markExpansionAttributes(Prev);
+        if (Prev && Prev->is(TT_AttributeRSquare) &&
+            Tok->mustBreakAfterAttributes(Style)) {
+          Tok->MustBreakBefore = true;
+        }
+      } else {
+        parseTemplateDeclaration();
+      }
       break;
     case tok::comma:
       switch (Contexts.back().ContextType) {
