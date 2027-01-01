@@ -84,6 +84,14 @@ in a future version of Clang.
 
 ### ABI Changes in This Version
 
+- Under the Itanium C++ ABI, Clang now mangles constant pack indices in
+  types by value unless the index contains an unexpanded pack. For example,
+  `T...[1U]` and `T...[2 - 1]` now use the encoding of `T...[1]`.
+  For non-value-dependent indices, Clang encodes partially substituted
+  packs as a vendor type named `type_pack` so that different pack arguments
+  produce distinct symbols. This encoding is provisional. Rebuild translation
+  units that share affected template specializations together.
+
 - Clang now correctly mangles ``new std::initializer_list<T>{...}``
   expressions under the Itanium C++ ABI. Previous versions emitted a duplicate
   initializer-list marker in the mangled name. (#GH232531)
@@ -440,6 +448,13 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 #### C++17 Feature Support
 
 #### Resolutions to C++ Defect Reports
+
+- Clang now implements [CWG3027](https://wg21.link/cwg3027). Two
+  pack-index-specifiers naming the same type parameter pack denote the
+  same type if their indices have the same converted value. If either
+  index is value-dependent, the expressions must be equivalent. An index
+  that names an unexpanded pack preserves the identity of that pack until
+  the enclosing expansion takes place.
 
 - Clang now falls back to alignment-aware allocation functions for
   non-overaligned types, implementing [CWG2282](https://wg21.link/cwg2282).

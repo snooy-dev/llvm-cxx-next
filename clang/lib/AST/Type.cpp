@@ -4549,8 +4549,15 @@ PackIndexingType::PackIndexingType(QualType Canonical, QualType Pattern,
   llvm::uninitialized_copy(Expansions, getTrailingObjects());
 }
 
+bool PackIndexingType::shouldDeferIndex(const Expr *Index) {
+  // Even an index with a known value, such as sizeof(I) for an int pack I,
+  // can determine the length of an enclosing pack expansion.
+  return Index->isValueDependent() || Index->containsUnexpandedParameterPack();
+}
+
 UnsignedOrNone PackIndexingType::getSelectedIndex() const {
-  if (isInstantiationDependentType())
+  // The selected type can still be dependent when the index is known.
+  if (!isFullySubstituted() || shouldDeferIndex(getIndexExpr()))
     return std::nullopt;
   // Should only be not a constant for error recovery.
   ConstantExpr *CE = dyn_cast<ConstantExpr>(getIndexExpr());
@@ -4596,8 +4603,14 @@ void PackIndexingType::Profile(llvm::FoldingSetNodeID &ID,
                                const ASTContext &Context, QualType Pattern,
                                Expr *E, bool FullySubstituted,
                                ArrayRef<QualType> Expansions) {
+  // CWG3027: Compare converted indices by value.
+  bool DeferIndex = shouldDeferIndex(E);
+  ID.AddBoolean(DeferIndex);
+  if (DeferIndex)
+    E->Profile(ID, Context, true);
+  else
+    cast<ConstantExpr>(E)->getResultAsAPSInt().Profile(ID);
 
-  E->Profile(ID, Context, true);
   ID.AddBoolean(FullySubstituted);
   if (!Expansions.empty()) {
     ID.AddInteger(Expansions.size());

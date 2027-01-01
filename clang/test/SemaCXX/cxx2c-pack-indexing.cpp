@@ -404,3 +404,45 @@ void test() {
   // expected-note@#GH232220-f {{candidate template ignored: substitution failure [with T = <int>]: invalid index 1 for pack 'T' of size 1}}
 }
 } // namespace GH232220
+
+namespace GH246835 {
+template<int I, class... T> using Large = T...[0xffffffffU + sizeof(I) - sizeof(int)];
+// expected-error@-1 {{invalid index 4294967295 for pack 'T' of size 1}}
+using A = Large<0, int>;
+// expected-note@-1 {{in instantiation of template type alias 'Large' requested here}}
+
+template<class... T> using HighBit = T...[0x8000000000000000ULL];
+// expected-error@-1 {{invalid index 9223372036854775808 for pack 'T' of size 1}}
+using B = HighBit<int>;
+// expected-note@-1 {{in instantiation of template type alias 'HighBit' requested here}}
+} // namespace GH246835
+
+namespace GH249289 {
+template<class... T> using First = T...[0];
+template<class U> using Function = First<auto() -> U>;
+static_assert(__is_same(Function<int>, int()));
+} // namespace GH249289
+
+namespace OuterExpansion {
+template <class...> struct Pack {};
+template <class... T> struct A {
+  template <int... I> using X = Pack<T...[sizeof(I) - sizeof(int)]...>;
+  template <int... I> using Missing = Pack<T...[sizeof(I) - sizeof(int)]>;
+  // expected-error@-1 {{declaration type contains unexpanded parameter pack 'I'}}
+};
+static_assert(__is_same(A<int>::X<1, 2>, Pack<int, int>));
+static_assert(__is_same(A<int>::X<>, Pack<>));
+static_assert(__is_same(A<>::X<>, Pack<>));
+
+template <int...> struct Seq {};
+template <class... T, int... I, int... J>
+constexpr int f(Seq<I...>, Seq<J...>, Pack<T...[sizeof(I) - sizeof(int)]...>) {
+  return 1;
+}
+template <class... T, int... I, int... J>
+constexpr int f(Seq<I...>, Seq<J...>, Pack<T...[sizeof(J) - sizeof(int)]...>) {
+  return 2;
+}
+static_assert(f<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int>{}) == 1);
+static_assert(f<int>(Seq<0>{}, Seq<0, 1>{}, Pack<int, int>{}) == 2);
+} // namespace OuterExpansion

@@ -10658,22 +10658,28 @@ QualType Sema::BuildPackIndexingType(QualType Pattern, Expr *IndexExpr,
                                      ArrayRef<QualType> Expansions) {
 
   UnsignedOrNone Index = std::nullopt;
-  if (!IndexExpr->isInstantiationDependent()) {
+  if (!PackIndexingType::shouldDeferIndex(IndexExpr)) {
+    DiagnosticErrorTrap Trap(getDiagnostics());
     llvm::APSInt Value;
     ExprResult Res = CheckConvertedConstantExpression(
         IndexExpr, Context.getSizeType(), Value, CCEKind::PackIndex);
 
-    if (!Res.isUsable() || !Value.isRepresentableByInt64())
+    if (!Res.isUsable())
       return QualType();
 
     IndexExpr = Res.get();
-    uint64_t V = Value.getZExtValue();
-    if (FullySubstituted && V >= Expansions.size()) {
-      Diag(IndexExpr->getBeginLoc(), diag::err_pack_index_out_of_bound)
-          << V << Pattern << Expansions.size();
-      return QualType();
+    if (FullySubstituted) {
+      // A narrowing conversion can leave a recovery value after an error.
+      if (Trap.hasErrorOccurred())
+        return QualType();
+      uint64_t V = Value.getZExtValue();
+      if (V >= Expansions.size()) {
+        Diag(IndexExpr->getBeginLoc(), diag::err_pack_index_out_of_bound)
+            << V << Pattern << Expansions.size();
+        return QualType();
+      }
+      Index = static_cast<unsigned>(V);
     }
-    Index = static_cast<unsigned>(V);
   }
 
   return Context.getPackIndexingType(Pattern, IndexExpr, FullySubstituted,

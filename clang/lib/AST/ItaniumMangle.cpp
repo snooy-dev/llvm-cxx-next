@@ -4554,10 +4554,42 @@ void CXXNameMangler::mangleType(const PackExpansionType *T) {
 }
 
 void CXXNameMangler::mangleType(const PackIndexingType *T) {
-  // <type>  ::= Dy <type> <expression>  # pack indexing type (C++23)
+  // <type>  ::= Dy <type> <expression>  # pack indexing type (C++26)
   Out << "Dy";
-  mangleType(T->getPattern());
-  mangleExpression(T->getIndexExpr());
+  const Expr *Index = T->getIndexExpr();
+  ASTContext &Ctx = getASTContext();
+  if (T->getExpansions().empty() || Index->isValueDependent()) {
+    mangleType(T->getPattern());
+  } else {
+    // The _SUBSTPACK_ placeholder loses the arguments of a partially
+    // substituted pack. Use a vendor type until the ABI specifies an encoding.
+    mangleVendorType("type_pack");
+    Out << 'I';
+    for (QualType Arg : T->getExpansions()) {
+      Arg = Arg.getCanonicalType();
+      // PackIndexingType stores the patterns of any remaining expansions.
+      if (Arg->containsUnexpandedParameterPack())
+        Arg = Ctx.getPackExpansionType(Arg, std::nullopt);
+      mangleType(Arg);
+    }
+    Out << 'E';
+    // The vendor type is a substitution candidate with no AST node of its own.
+    ++SeqID;
+  }
+
+  // An index can name the pack that determines an enclosing expansion's length.
+  if (PackIndexingType::shouldDeferIndex(Index)) {
+    mangleExpression(Index);
+    return;
+  }
+
+  // CWG3027: The canonical type can carry any spelling of the same index.
+  // Preserve the encoding of unsuffixed int literals when possible.
+  auto Value = cast<ConstantExpr>(Index)->getResultAsAPSInt();
+  QualType Ty = Ctx.isRepresentableIntegerValue(Value, Ctx.IntTy)
+                    ? Ctx.IntTy
+                    : Ctx.getSizeType();
+  mangleIntegerLiteral(Ty, Value);
 }
 
 void CXXNameMangler::mangleType(const ObjCInterfaceType *T) {
