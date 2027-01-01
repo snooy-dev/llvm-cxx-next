@@ -107,10 +107,9 @@ int main(int, char**) {
   assert(p[0] == 7 && p[1] == 7);
   std::destroy_n(p, 2);
 
-  const int* first = p;
-  assert(std::ranges::uninitialized_fill_n(std::execution::seq, first, 2, 8) == first + 2);
-  assert(first[0] == 8 && first[1] == 8);
-  std::destroy_n(first, 2);
+  assert(std::ranges::uninitialized_fill_n(std::execution::seq, p, 2, 8) == p + 2);
+  assert(p[0] == 8 && p[1] == 8);
+  std::destroy_n(p, 2);
   alloc.deallocate(p, 2);
   return 0;
 }
