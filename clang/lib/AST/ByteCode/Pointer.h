@@ -59,6 +59,12 @@ struct PtrView {
   bool inUnion() const { return getInlineDesc()->InUnion; };
   bool inArray() const { return getFieldDesc()->IsArray; }
   bool inPrimitiveArray() const { return getFieldDesc()->isPrimitiveArray(); }
+  // Nested array descriptors retain the declaring field, whereas members of
+  // a record element have their own fields.
+  bool isUnionArray() const {
+    const FieldDecl *F = getField();
+    return inArray() && F && F->getParent()->isUnion();
+  }
   const Block *block() const { return Pointee; }
 
   bool isRoot() const { return Base == 0; }

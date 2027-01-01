@@ -1616,6 +1616,7 @@ bool GetLocal(InterpState &S, CodePtr OpPC, uint32_t I) {
   return true;
 }
 
+void setLifeStateRecurse(PtrView Ptr, Lifetime L);
 bool EndLifetime(InterpState &S, CodePtr OpPC);
 bool PseudoDtor(InterpState &S, CodePtr OpPC);
 bool StartThisLifetime(InterpState &S);

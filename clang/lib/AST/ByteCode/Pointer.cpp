@@ -854,7 +854,9 @@ void PtrView::initializeElement(unsigned Index) const {
   }
   assert(IM.hasInitMap());
 
-  if (IM->initializeElement(Index))
+  // Even when all elements have been initialized, the map can still track
+  // an element whose lifetime ended before a sibling was written.
+  if (IM->initializeElement(Index) && IM->allElementsAlive())
     IM.noteAllInitialized();
 }
 
@@ -898,6 +900,7 @@ void PtrView::activate() const {
 
   std::function<void(PtrView P)> activate;
   activate = [&activate](PtrView P) -> void {
+    bool WasActive = P.isActive();
     P.getInlineDesc()->IsActive = true;
     P.startLifetime();
     if (const Record *R = P.getRecord(); R && !R->isUnion()) {
@@ -907,11 +910,16 @@ void PtrView::activate() const {
           activate(FieldPtr);
       }
       // FIXME: Bases?
+    } else if (!WasActive && P.getFieldDesc()->isCompositeArray()) {
+      // Activating one element of an active array must not restart the
+      // lifetimes of its siblings.
+      for (unsigned I = 0, N = P.getFieldDesc()->getNumElems(); I != N; ++I)
+        activate(P.atIndex(I).narrow());
     }
   };
 
-  std::function<void(PtrView &)> deactivate;
-  deactivate = [&deactivate](PtrView &P) -> void {
+  std::function<void(PtrView)> deactivate;
+  deactivate = [&deactivate](PtrView P) -> void {
     P.getInlineDesc()->IsActive = false;
 
     if (const Record *R = P.getRecord()) {
@@ -921,13 +929,16 @@ void PtrView::activate() const {
           deactivate(FieldPtr);
       }
       // FIXME: Bases?
+    } else if (P.getFieldDesc()->isCompositeArray()) {
+      for (unsigned I = 0, N = P.getFieldDesc()->getNumElems(); I != N; ++I)
+        deactivate(P.atIndex(I).narrow());
     }
   };
 
   PtrView B = *this;
   // Primitive array elements can't be activated individually, so
   // look at the array root instead.
-  if (B.getFieldDesc()->isPrimitiveArray() && B.isArrayElement())
+  if (B.inPrimitiveArray() && !B.isArrayRoot())
     B = B.getArray();
 
   while (!B.isRoot() && B.inUnion()) {
@@ -940,7 +951,7 @@ void PtrView::activate() const {
     if (const Record *BR = B.getRecord(); BR && BR->isUnion()) {
       for (const Record::Field &F : BR->fields()) {
         PtrView FieldPtr = B.atField(F.Offset);
-        if (FieldPtr != Cur)
+        if (FieldPtr != Cur && FieldPtr.isActive())
           deactivate(FieldPtr);
       }
     }
@@ -1206,8 +1217,12 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     R = APValue(APValue::UninitArray{}, NumElems, NumElems);
 
     OptPrimType ElemT = Ctx.classify(ElemTy);
+    bool UnionArray = ASTCtx.getLangOpts().CPlusPlus26 && Ptr.isUnionArray();
     for (unsigned I = 0; I != NumElems; ++I) {
       APValue &Slot = R.getArrayInitializedElt(I);
+      if (UnionArray &&
+          Ptr.atIndex(I).narrow().getLifetime() != Lifetime::Started)
+        continue;
       if (ElemT) {
         TYPE_SWITCH(*ElemT, Slot = Ptr.elem<T>(I).toAPValue(ASTCtx));
       } else {

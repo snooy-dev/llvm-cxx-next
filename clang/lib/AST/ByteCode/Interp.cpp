@@ -1953,8 +1953,12 @@ bool checkDestructor(InterpState &S, CodePtr OpPC, const Pointer &Ptr) {
     return false;
   }
 
-  // Can't call a dtor on a global variable.
-  if (Ptr.isOpaquePointer() || Ptr.block()->isGlobal()) {
+  // An element's lifetime can end while initializing its containing array.
+  bool InitializingElement =
+      S.getLangOpts().CPlusPlus26 && Ptr.isArrayElement() && Ptr.getField() &&
+      Ptr.getDeclID() && Ptr.getDeclID() == S.P.getCurrentDecl();
+  if (Ptr.isOpaquePointer() ||
+      (Ptr.block()->isGlobal() && !InitializingElement)) {
     const SourceInfo &E = S.Current->getSource(OpPC);
     S.FFDiag(E, diag::note_constexpr_modify_global);
     return false;
@@ -2851,7 +2855,7 @@ bool StartThisLifetime1(InterpState &S) {
 
 // FIXME: It might be better to the recursing as part of the generated code for
 // a destructor?
-static void setLifeStateRecurse(PtrView Ptr, Lifetime L) {
+void setLifeStateRecurse(PtrView Ptr, Lifetime L) {
   if (const Record *R = Ptr.getRecord()) {
     Ptr.setLifeState(L);
     for (const Record::Field &Fi : R->fields())

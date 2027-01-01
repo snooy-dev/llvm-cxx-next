@@ -7207,6 +7207,11 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
 
   assert(!DestDesc->isPrimitive() && !SrcDesc->isPrimitive());
 
+  // A union copy preserves the active array and the lifetime of each element.
+  bool UnionArray = S.getLangOpts().CPlusPlus26 && Src.isUnionArray();
+  if (UnionArray && Activate)
+    Dest.activate();
+
   if (DestDesc->isPrimitiveArray()) {
     if (!SrcDesc->isPrimitiveArray())
       return false;
@@ -7224,6 +7229,20 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
     PrimType ET = DestDesc->getPrimType();
     for (unsigned I = 0, N = DestDesc->getNumElems(); I != N; ++I) {
       PtrView DestElem = Dest.atIndex(I);
+      if (UnionArray) {
+        if (Src.atIndex(I).getLifetime() != Lifetime::Started) {
+          DestElem.endLifetime();
+          continue;
+        }
+        if (!Src.isElementInitialized(I)) {
+          // The element is alive, but assignment must discard any old value.
+          DestElem.endLifetime();
+          DestElem.startLifetime();
+          continue;
+        }
+        if (DestElem.getLifetime() == Lifetime::Ended)
+          DestElem.startLifetime();
+      }
       TYPE_SWITCH(ET, { DestElem.deref<T>() = Src.elem<T>(I); });
       DestElem.initializeElement(I);
     }
@@ -7238,6 +7257,11 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
     for (unsigned I = 0, N = DestDesc->getNumElems(); I != N; ++I) {
       PtrView SrcElem = Src.atIndex(I).narrow();
       PtrView DestElem = Dest.atIndex(I).narrow();
+      if (UnionArray && SrcElem.getLifetime() != Lifetime::Started) {
+        // The fields of a destroyed record are outside their lifetimes too.
+        setLifeStateRecurse(DestElem, Lifetime::Ended);
+        continue;
+      }
       if (!copyComposite(S, OpPC, SrcElem, DestElem, Activate))
         return false;
     }

@@ -414,6 +414,12 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
   This can change `std::is_trivially_copyable_v` and the availability of
   `std::bit_cast` for both unions and non-union classes.
 
+- In C++26, both constant evaluators now accept a union array with elements
+  whose lifetimes have ended, including nested arrays. Reading such an
+  element remains invalid. This implements part of
+  [P3726R2](https://wg21.link/P3726R2). Support for starting lifetimes with
+  `std::start_lifetime` remains incomplete.
+
 - `#embed` ([P1967R14](https://wg21.link/P1967R14)) is no longer diagnosed as
   an extension in C++26 mode. In earlier C++ language modes, the directive is
   now diagnosed as a C++26 extension under `-Wc++26-extensions` (previously it
