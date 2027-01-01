@@ -15,7 +15,7 @@ void f(
     // expected-error@-1 {{redefinition of parameter '_'}}
     //   expected-note@#cwg3005-first-param {{previous declaration is here}}
 {
-    int _;
+    static int _;
     // expected-error@-1 {{redefinition of '_'}}
     //   expected-note@#cwg3005-first-param {{previous definition is here}}
 }

@@ -79,3 +79,67 @@ struct FieldThenStatic {
   int _; // expected-note {{previous definition is here}}
   static int _; // expected-error {{redefinition of '_' as different kind of symbol}}
 };
+
+struct EnumeratorThenField {
+  enum { _ }; // expected-note {{candidate found by name lookup}}
+  int _; // pre26-error {{placeholder variables are a C++2c extension}}
+         // expected-note@-1 {{candidate found by name lookup}}
+};
+int e = EnumeratorThenField{}._; // expected-error {{reference to '_' is ambiguous}}
+
+struct AliasThenField {
+  using _ = int; // expected-note {{candidate found by name lookup}}
+  int _; // pre26-error {{placeholder variables are a C++2c extension}}
+         // expected-note@-1 {{candidate found by name lookup}}
+};
+AliasThenField a{._ = 0}; // expected-error {{reference to '_' is ambiguous}}
+
+struct FunctionThenField {
+  void _(); // expected-note {{candidate found by name lookup}}
+  int _; // pre26-error {{placeholder variables are a C++2c extension}}
+         // expected-note@-1 {{candidate found by name lookup}}
+  FunctionThenField() : _(0) {} // expected-error {{reference to '_' is ambiguous}}
+};
+
+struct FieldThenEnumerator {
+  int _; // expected-note {{previous definition is here}}
+  enum E { _ }; // expected-error {{redefinition of '_'}}
+};
+struct FieldThenAlias {
+  int _; // expected-note {{previous definition is here}}
+  using _ = int; // expected-error {{redefinition of '_' as different kind of symbol}}
+};
+struct FieldThenFunction {
+  int _; // expected-note {{previous definition is here}}
+  void _(); // expected-error {{redefinition of '_' as different kind of symbol}}
+};
+
+struct TagThenField {
+  struct _ {};
+  int _;
+};
+static_assert(TagThenField{._ = 42}._ == 42);
+
+struct InvalidField {
+  enum { _ };
+  void _; // expected-error {{field has incomplete type 'void'}}
+};
+
+// CWG 3005 excludes the parameter itself. The body introduces a block scope.
+constexpr int parameter_then_local(int _) {
+  int first = _;
+  int _ = 2; // pre26-error {{placeholder variables are a C++2c extension}}
+  return first + _;
+}
+static_assert(parameter_then_local(40) == 42);
+
+constexpr int parameter_then_binding(int _) {
+  int arr[]{42};
+  auto [_] = arr; // pre26-error {{placeholder variables are a C++2c extension}}
+  return _;
+}
+static_assert(parameter_then_binding(0) == 42);
+
+void parameter_then_static(int _) { // expected-note {{previous definition is here}}
+  static int _; // expected-error {{redefinition of '_'}}
+}
