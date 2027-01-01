@@ -976,8 +976,10 @@ Sema::ActOnDecompositionDeclarator(Scope *S, Declarator &D,
     FilterLookupForScope(Previous, DC, S, ConsiderLinkage,
                          /*AllowInlineNamespace*/false);
 
-    bool IsPlaceholder = DS.getStorageClassSpec() != DeclSpec::SCS_static &&
-                         DC->isFunctionOrMethod() && VarName->isPlaceholder();
+    // The DecompositionDecl is built only after all its bindings.
+    bool IsPlaceholder =
+        VarName->isPlaceholder() && DC->isFunctionOrMethod() &&
+        !(DS.getParsedSpecifiers() & DeclSpec::PQ_StorageClassSpecifier);
     if (!Previous.empty()) {
       if (IsPlaceholder) {
         bool sameDC = (Previous.end() - 1)
@@ -4431,48 +4433,46 @@ private:
 
 }
 
+// A name-independent field can follow a static data member or an injected
+// anonymous union member. Include both in lookup even though only a field
+// can be initialized.
+static void lookupPlaceholderFields(RecordDecl *ClassDecl,
+                                    LookupResult &Result) {
+  for (auto *D : ClassDecl->lookup(Result.getLookupName()))
+    if (isa<FieldDecl, IndirectFieldDecl, VarDecl>(D))
+      Result.addDecl(D);
+  Result.resolveKind();
+}
+
 bool Sema::DiagRedefinedPlaceholderFieldDecl(SourceLocation Loc,
                                              RecordDecl *ClassDecl,
                                              const IdentifierInfo *Name) {
-  DeclContextLookupResult Result = ClassDecl->lookup(Name);
-  DeclContextLookupResult::iterator Found =
-      llvm::find_if(Result, [this](const NamedDecl *Elem) {
-        return isa<FieldDecl, IndirectFieldDecl>(Elem) &&
-               Elem->isPlaceholderVar(getLangOpts());
-      });
-  // We did not find a placeholder variable
-  if (Found == Result.end())
+  if (!getLangOpts().CPlusPlus || !Name->isPlaceholder())
     return false;
-  Diag(Loc, diag::err_using_placeholder_variable) << Name;
-  for (DeclContextLookupResult::iterator It = Found; It != Result.end(); It++) {
-    const NamedDecl *ND = *It;
-    if (ND->getDeclContext() != ND->getDeclContext())
-      break;
-    if (isa<FieldDecl, IndirectFieldDecl>(ND) &&
-        ND->isPlaceholderVar(getLangOpts()))
-      Diag(ND->getLocation(), diag::note_reference_placeholder) << ND;
-  }
-  return true;
+
+  LookupResult Result(*this, Name, Loc, LookupMemberName);
+  Result.suppressAccessDiagnostics();
+  lookupPlaceholderFields(ClassDecl, Result);
+  return Result.isAmbiguous();
 }
 
 ValueDecl *
 Sema::tryLookupUnambiguousFieldDecl(RecordDecl *ClassDecl,
                                     const IdentifierInfo *MemberOrBase) {
-  ValueDecl *ND = nullptr;
-  for (auto *D : ClassDecl->lookup(MemberOrBase)) {
-    if (isa<FieldDecl, IndirectFieldDecl>(D)) {
-      bool IsPlaceholder = D->isPlaceholderVar(getLangOpts());
-      if (ND) {
-        if (IsPlaceholder && D->getDeclContext() == ND->getDeclContext())
-          return nullptr;
-        break;
-      }
-      if (!IsPlaceholder)
-        return cast<ValueDecl>(D);
-      ND = cast<ValueDecl>(D);
-    }
+  if (!MemberOrBase)
+    return nullptr;
+  if (getLangOpts().CPlusPlus && MemberOrBase->isPlaceholder()) {
+    LookupResult Result(*this, MemberOrBase, SourceLocation(),
+                        LookupMemberName);
+    Result.suppressDiagnostics();
+    lookupPlaceholderFields(ClassDecl, Result);
+    auto *D = Result.getAsSingle<ValueDecl>();
+    return isa_and_present<FieldDecl, IndirectFieldDecl>(D) ? D : nullptr;
   }
-  return ND;
+  for (auto *D : ClassDecl->lookup(MemberOrBase))
+    if (isa<FieldDecl, IndirectFieldDecl>(D))
+      return cast<ValueDecl>(D);
+  return nullptr;
 }
 
 ValueDecl *Sema::tryLookupCtorInitMemberDecl(CXXRecordDecl *ClassDecl,

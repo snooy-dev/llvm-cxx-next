@@ -166,28 +166,26 @@ struct MemberInitializer {
 };
 
 struct MemberAndUnion {
-  int _; // expected-note {{placeholder declared here}}
-  union { int _; int _; }; // expected-note 2 {{placeholder declared here}} \
-                           // expected-warning 2{{placeholder variables are incompatible with C++ standards before C++2c}}
-
-
-  MemberAndUnion() : _(0) {} // expected-error {{ambiguous reference to placeholder '_', which is defined multiple time}}
+  int _; // expected-note 2{{previous declaration is here}}
+  union { int _; int _; }; // expected-error 2{{member of anonymous union redeclares '_'}}
+  MemberAndUnion() : _(0) {}
 };
 
-struct Union { union { int _, _, _; }; };   // expected-note 3{{placeholder declared here}} \
-                                            // expected-warning 2{{placeholder variables are incompatible with C++ standards before C++2c}}
+struct Union {
+  union { int _, _, _; }; // expected-note 2{{previous declaration is here}} \
+                          // expected-error 2{{member of anonymous union redeclares '_'}}
+};
 
 void TestUnion() {
    Union c;
-   c._ = 0; // expected-error {{ambiguous reference to placeholder '_', which is defined multiple times}}
+   c._ = 0;
 }
 
 void AnonymousLocals() {
-    union  {int _, _;}; // expected-warning {{placeholder variables are incompatible with C++ standards before C++2c}}  \
-                        // expected-note 2{{placeholder declared here}}
-    union  {int _, _;}; // expected-warning 2{{placeholder variables are incompatible with C++ standards before C++2c}} \
-                        // expected-note 2{{placeholder declared here}}
-    _. = 0; // expected-error {{ambiguous reference to placeholder '_', which is defined multiple times}}
+    union { int _, _; }; // expected-error {{member of anonymous union redeclares '_'}} \
+                         // expected-note 3{{previous declaration is here}}
+    union { int _, _; }; // expected-error 2{{member of anonymous union redeclares '_'}}
+    _ = 0;
 }
 
 namespace StaticUnions {

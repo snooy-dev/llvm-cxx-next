@@ -15,3 +15,10 @@ void t(S s) {
   auto &[a5 [[maybe_unused]], b5] = s; // expected-warning {{unused variable '[a5, b5]'}}
 }
 }
+
+void storage_duration() {
+  int a[1]{};
+  { auto [_] = a; }
+  { static auto [_] = a; } // expected-warning {{unused variable '[_]'}}
+  { thread_local auto [_] = a; } // expected-warning {{unused variable '[_]'}}
+}

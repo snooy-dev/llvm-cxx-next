@@ -5613,7 +5613,9 @@ static bool CheckAnonMemberRedeclaration(Sema &SemaRef, Scope *S,
   if (!SemaRef.isDeclInScope(PrevDecl, Owner, S))
     return false;
 
-  if (SC == StorageClass::SC_None &&
+  // CWG2764: members of an anonymous union are never name-independent.
+  // We only know that the union is anonymous when injecting its members.
+  if (!IsUnion && SC == StorageClass::SC_None &&
       PrevDecl->isPlaceholderVar(SemaRef.getLangOpts()) &&
       (Owner->isFunctionOrMethod() || Owner->isRecord())) {
     if (!Owner->isRecord())
@@ -5642,15 +5644,15 @@ void Sema::DiagPlaceholderFieldDeclDefinitions(RecordDecl *Record) {
   if (Record->isAnonymousStructOrUnion())
     return;
 
-  const NamedDecl *First = 0;
+  bool SeenUnderscore = false;
   for (const Decl *D : Record->decls()) {
     const NamedDecl *ND = dyn_cast<NamedDecl>(D);
-    if (!ND || !ND->isPlaceholderVar(getLangOpts()))
+    if (!ND || !isa<FieldDecl, IndirectFieldDecl, VarDecl>(ND) ||
+        !ND->getIdentifier() || !ND->getIdentifier()->isPlaceholder())
       continue;
-    if (!First)
-      First = ND;
-    else
+    if (SeenUnderscore && ND->isPlaceholderVar(getLangOpts()))
       DiagPlaceholderVariableDefinition(ND->getLocation());
+    SeenUnderscore = true;
   }
 }
 
@@ -7873,8 +7875,6 @@ NamedDecl *Sema::ActOnVariableDeclarator(
   DeclarationName Name = GetNameForDeclarator(D).getName();
 
   IdentifierInfo *II = Name.getAsIdentifierInfo();
-  bool IsPlaceholderVariable = false;
-
   if (D.isDecompositionDeclarator()) {
     // Take the name of the first declarator as our name for diagnostic
     // purposes.
@@ -7891,22 +7891,6 @@ NamedDecl *Sema::ActOnVariableDeclarator(
 
   DeclSpec::SCS SCSpec = D.getDeclSpec().getStorageClassSpec();
   StorageClass SC = StorageClassSpecToVarDeclStorageClass(D.getDeclSpec());
-  if (LangOpts.CPlusPlus && (DC->isClosure() || DC->isFunctionOrMethod()) &&
-      SC != SC_Static && SC != SC_Extern && II && II->isPlaceholder()) {
-
-    IsPlaceholderVariable = true;
-
-    if (!Previous.empty()) {
-      NamedDecl *PrevDecl = *Previous.begin();
-      bool SameDC = PrevDecl->getDeclContext()->getRedeclContext()->Equals(
-          DC->getRedeclContext());
-      if (SameDC && isDeclInScope(PrevDecl, CurContext, S, false)) {
-        IsPlaceholderVariable = !isa<ParmVarDecl>(PrevDecl);
-        if (IsPlaceholderVariable)
-          DiagPlaceholderVariableDefinition(D.getIdentifierLoc());
-      }
-    }
-  }
 
   // dllimport globals without explicit storage class are treated as extern. We
   // have to change the storage class this early to get the right DeclContext.
@@ -8429,6 +8413,19 @@ NamedDecl *Sema::ActOnVariableDeclarator(
   // host or device in a CUDA context. The device has other registers than
   // host and we must know where the function will be placed.
   CheckAsmLabel(S, D.getAsmLabel(), SC, TInfo, NewVD);
+
+  // Check the actual storage duration after applying thread_local.
+  bool IsPlaceholderVariable = NewVD->isPlaceholderVar(LangOpts);
+  if (IsPlaceholderVariable && !Previous.empty()) {
+    NamedDecl *PrevDecl = Previous.getRepresentativeDecl();
+    if (PrevDecl->getDeclContext()->getRedeclContext()->Equals(
+            DC->getRedeclContext()) &&
+        isDeclInScope(PrevDecl, CurContext, S, false)) {
+      IsPlaceholderVariable = !isa<ParmVarDecl>(PrevDecl);
+      if (IsPlaceholderVariable)
+        DiagPlaceholderVariableDefinition(D.getIdentifierLoc());
+    }
+  }
 
   // Find the shadowed declaration before filtering for scope.
   NamedDecl *ShadowedDecl = D.getCXXScopeSpec().isEmpty()
@@ -19881,8 +19878,10 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
   if (!InvalidDecl)
     warnOnCTypeHiddenInCPlusPlus(NewFD);
 
+  // [basic.scope.scope]/6: the later declaration must be name-independent.
   if (PrevDecl && !isa<TagDecl>(PrevDecl) &&
-      !PrevDecl->isPlaceholderVar(getLangOpts())) {
+      !(isa<FieldDecl, IndirectFieldDecl, VarDecl>(PrevDecl) &&
+        NewFD->isPlaceholderVar(getLangOpts()))) {
     Diag(Loc, diag::err_duplicate_member) << II;
     Diag(PrevDecl->getLocation(), diag::note_previous_declaration);
     NewFD->setInvalidDecl();
