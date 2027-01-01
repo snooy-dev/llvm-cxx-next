@@ -1525,10 +1525,15 @@ std::vector<DocumentHighlight> findDocumentHighlights(ParsedAST &AST,
       auto TargetDecls =
           targetDecl(N->ASTNode, Relations, AST.getHeuristicResolver());
       if (!TargetDecls.empty()) {
-        // FIXME: we may get multiple DocumentHighlights with the same location
-        // and different kinds, deduplicate them.
-        for (const auto &Ref : findRefs(TargetDecls, AST, /*PerToken=*/true))
-          Result.push_back(toHighlight(Ref, SM));
+        // findRefs sorts by spelled location, then role. For a token with
+        // multiple roles, prefer Write over Read over Text.
+        for (const auto &Ref : findRefs(TargetDecls, AST, /*PerToken=*/true)) {
+          auto H = toHighlight(Ref, SM);
+          if (!Result.empty() && Result.back().range == H.range)
+            Result.back().kind = std::max(Result.back().kind, H.kind);
+          else
+            Result.push_back(H);
+        }
         return true;
       }
       auto ControlFlow = relatedControlFlow(*N);
