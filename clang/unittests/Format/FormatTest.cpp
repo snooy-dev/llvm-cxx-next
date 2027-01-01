@@ -2452,6 +2452,104 @@ TEST_F(FormatTest, ExpansionStatements) {
                Style);
 }
 
+TEST_F(FormatTest, ExpansionStatementHeaders) {
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  verifyFormat("void f() {\n"
+               "  template /*key*/ for /*range*/ (auto &&i : values) {\n"
+               "    use(i);\n"
+               "  }\n"
+               "  work();\n"
+               "}",
+               "void f(){template/*key*/for/*range*/(auto&&i:values){use(i);}"
+               "work();}",
+               Style);
+  verifyFormat("[[likely]] template for (auto i : values) {\n"
+               "  use(i);\n"
+               "}",
+               Style);
+
+  Style.ColumnLimit = 40;
+  verifyFormat("template for (int first = foo(),\n"
+               "                  second = bar();\n"
+               "              auto i : values) {\n"
+               "  body();\n"
+               "}",
+               Style);
+
+  Style.BreakAfterOpenBracketLoop = true;
+  Style.BreakBeforeCloseBracketLoop = true;
+  verifyFormat("template for /*range*/ (\n"
+               "    auto element : very_long_sequence\n"
+               ") {\n"
+               "  use(element);\n"
+               "}",
+               Style);
+  verifyFormat("template for /*range*/ ( // entry\n"
+               "    auto i : values\n"
+               ") {\n"
+               "  use(i);\n"
+               "}",
+               Style);
+}
+
+TEST_F(FormatTest, ExpansionStatementAttributes) {
+  for (StringRef Attr :
+       {"[[/*hint*/ likely]]", "[[]]", "[[likely]] [[]]", "[[, likely]]"}) {
+    auto Style = getLLVMStyle();
+    Style.Standard = FormatStyle::LS_Cpp26;
+    const auto Header = (Attr + " template for (auto x : {1})").str();
+    verifyFormat(Header + " {\n  s += x;\n}", Style);
+
+    Style.AllowShortBlocksOnASingleLine = FormatStyle::SBS_Always;
+    verifyFormat(Header + " {\n  s += x;\n}", Style);
+    Style.AllowShortLoopsOnASingleLine = true;
+    verifyFormat(Header + " { s += x; }", Style);
+  }
+
+  auto Style = getLLVMStyle();
+  Style.Standard = FormatStyle::LS_Cpp26;
+  Style.BreakAfterAttributes = FormatStyle::ABS_Always;
+  verifyFormat("[[/*hint*/ likely]] [[]]\n"
+               "template for (auto x : {1}) {\n"
+               "  s += x;\n"
+               "}",
+               Style);
+}
+
+TEST_F(FormatTest, WrappedExpansionStatementAttributes) {
+  auto Style = getLLVMStyleWithColumns(32);
+  Style.Standard = FormatStyle::LS_Cpp26;
+  auto CheckStable = [&](StringRef Code) {
+    const auto Once = format(Code, Style);
+    EXPECT_EQ(Once, format(Once, Style));
+    EXPECT_EQ(0, ReplacementCount);
+  };
+  CheckStable("constexpr int f(){int s=0;[[/*hint*/ likely]] template "
+              "for(auto x:{1}){s+=x;}return s;}\nstatic_assert(f()==1);\n");
+
+  Style.ColumnLimit = 36;
+  Style.BreakAfterOpenBracketLoop = true;
+  Style.BreakBeforeCloseBracketLoop = true;
+  CheckStable("constexpr int f(){int n=0;[[,]] [[/*second*/ likely]] "
+              "template /*key*/ for /*head*/ (int x:{2,3}){n=n*10+x;}"
+              "return n;}\nstatic_assert(f()==23);\n");
+}
+
+TEST_F(FormatTest, CommentsAroundForParen) {
+  auto Style = getLLVMStyle();
+  Style.BreakAfterOpenBracketLoop = true;
+  verifyFormat("for /*keep*/ (auto &&i : a) {\n"
+               "  ++i;\n"
+               "}",
+               Style);
+  verifyFormat("for ( // entry\n"
+               "    auto &&i : a) {\n"
+               "  ++i;\n"
+               "}",
+               "for ( // entry\nauto&&i:a){++i;}", Style);
+}
+
 TEST_F(FormatTest, ForEachLoops) {
   FormatStyle Style = getLLVMStyle();
   EXPECT_EQ(Style.AllowShortBlocksOnASingleLine, FormatStyle::SBS_Never);

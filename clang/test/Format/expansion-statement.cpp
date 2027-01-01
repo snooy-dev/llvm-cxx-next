@@ -16,3 +16,25 @@ constexpr int sum(bool b) {
 
 static_assert(sum(true) == 3);
 static_assert(sum(false) == -1);
+
+struct Range {
+  int data[2];
+  constexpr const int *begin() const { return data; }
+  constexpr const int *end() const { return data + 2; }
+};
+
+template <int... Values> constexpr int nested() {
+  static constexpr Range range{{2, 3}};
+  int result = 0;
+  template for (auto x : {Values...,}) {
+    template for (int parts[] = {x, 1}; auto &part : parts) {
+      template for /*static range*/ (constexpr auto y : range) {
+        result += part * y;
+      }
+    }
+  }
+  return result;
+}
+
+static_assert(nested<1, 2>() == 25);
+static_assert(nested<>() == 0);

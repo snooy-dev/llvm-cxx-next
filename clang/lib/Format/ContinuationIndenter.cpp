@@ -875,7 +875,7 @@ void ContinuationIndenter::addTokenOnCurrentLine(LineState &State, bool DryRun,
     State.NoLineBreak = true;
 
   if (Current.is(tok::equal) &&
-      (State.Line->First->is(tok::kw_for) || Current.NestingLevel == 0) &&
+      (State.Line->startsWithForLoop() || Current.NestingLevel == 0) &&
       CurrentState.VariablePos == 0 &&
       (!Previous.Previous ||
        Previous.Previous->isNot(TT_DesignatedInitializerPeriod))) {
@@ -958,13 +958,14 @@ void ContinuationIndenter::addTokenOnCurrentLine(LineState &State, bool DryRun,
       return Style.BreakAfterOpenBracketBracedList;
     if (Tok.isNoneOf(tok::l_paren, TT_TemplateOpener, tok::l_square))
       return false;
-    if (!Tok.Previous)
+    const auto *Before = Tok.getPreviousNonComment();
+    if (!Before)
       return true;
-    if (Tok.Previous->isIf())
+    if (Before->isIf())
       return Style.BreakAfterOpenBracketIf;
-    if (Tok.Previous->isLoop(Style))
+    if (Before->isLoop(Style))
       return Style.BreakAfterOpenBracketLoop;
-    if (Tok.Previous->is(tok::kw_switch))
+    if (Before->is(tok::kw_switch))
       return Style.BreakAfterOpenBracketSwitch;
     if (Style.BreakAfterOpenBracketFunction) {
       return !Tok.Previous->is(TT_CastRParen) &&
@@ -1009,9 +1010,9 @@ void ContinuationIndenter::addTokenOnCurrentLine(LineState &State, bool DryRun,
     }
     const auto *Previous = TokAfterLParen.Previous;
     assert(Previous); // IsOpeningBracket(Previous)
-    if (Previous->Previous &&
-        (Previous->Previous->isIf() || Previous->Previous->isLoop(Style) ||
-         Previous->Previous->is(tok::kw_switch))) {
+    const auto *Before = Previous->getPreviousNonComment();
+    if (Before && (Before->isIf() || Before->isLoop(Style) ||
+                   Before->is(tok::kw_switch))) {
       return false;
     }
     if (Previous->isNoneOf(TT_FunctionDeclarationLParen,
@@ -1025,7 +1026,7 @@ void ContinuationIndenter::addTokenOnCurrentLine(LineState &State, bool DryRun,
     return !Next || Next->isMemberAccess() ||
            Next->is(TT_FunctionDeclarationLParen) || IsFunctionCallParen(*Next);
   };
-  if (IsOpeningBracket(Previous) &&
+  if (Current.isNot(TT_LineComment) && IsOpeningBracket(Previous) &&
       State.Column > getNewLineColumn(State).Total &&
       // Don't do this for simple (no expressions) one-argument function calls
       // as that feels like needlessly wasting whitespace, e.g.:
@@ -1441,7 +1442,7 @@ unsigned ContinuationIndenter::addTokenOnNewLine(LineState &State,
   }
 
   if (PreviousNonComment && PreviousNonComment->is(tok::l_paren)) {
-    if (auto Previous = PreviousNonComment->Previous) {
+    if (auto Previous = PreviousNonComment->getPreviousNonComment()) {
       if (Previous->isIf()) {
         CurrentState.BreakBeforeClosingParen = Style.BreakBeforeCloseBracketIf;
       } else if (Previous->isLoop(Style)) {

@@ -28,8 +28,8 @@ namespace {
 /// Returns \c true if the line starts with a token that can start a statement
 /// with an initializer.
 static bool startsWithInitStatement(const AnnotatedLine &Line) {
-  return Line.startsWith(tok::kw_for) || Line.startsWithExpansionStatement() ||
-         Line.startsWith(tok::kw_if) || Line.startsWith(tok::kw_switch);
+  return Line.startsWithForLoop() || Line.startsWith(tok::kw_if) ||
+         Line.startsWith(tok::kw_switch);
 }
 
 /// Returns \c true if the token can be used as an identifier in
@@ -405,8 +405,7 @@ private:
     } else if (!Line.MustBeDeclaration &&
                (!Line.InPPDirective || (Line.InMacroBody && !Scopes.empty()))) {
       bool IsForOrCatch =
-          OpeningParen.Previous &&
-          OpeningParen.Previous->isOneOf(tok::kw_for, tok::kw_catch);
+          PrevNonComment && PrevNonComment->isOneOf(tok::kw_for, tok::kw_catch);
       Contexts.back().IsExpression = !IsForOrCatch;
     }
 
@@ -696,8 +695,9 @@ private:
          Contexts.back().ContextType == Context::TemplateArgument);
 
     const bool IsInnerSquare = Contexts.back().InCpp11AttributeSpecifier;
-    const bool IsCpp11AttributeSpecifier =
-        isCppAttribute(IsCpp, *Left) || IsInnerSquare;
+    const bool IsCpp11AttributeSpecifier = Left->is(TT_AttributeLSquare) ||
+                                           isCppAttribute(IsCpp, *Left) ||
+                                           IsInnerSquare;
 
     // Treat C# Attributes [STAThread] much like C++ attributes [[...]].
     bool IsCSharpAttributeSpecifier =
@@ -729,7 +729,7 @@ private:
     unsigned BindingIncrease = 1;
     if (IsCppStructuredBinding) {
       Left->setType(TT_StructuredBindingLSquare);
-    } else if (Left->is(TT_Unknown)) {
+    } else if (Left->isOneOf(TT_Unknown, TT_AttributeLSquare)) {
       if (StartsObjCMethodExpr) {
         Left->setType(TT_ObjCMethodExpr);
       } else if (InsideInlineASM) {
@@ -1336,6 +1336,31 @@ private:
     return true;
   }
 
+  // Identify the entire prefix before parseSquare can interpret a comment-led
+  // or empty attribute list as an Objective-C message send.
+  void markExpansionAttributes() {
+    SmallVector<FormatToken *, 2> Attributes;
+    auto *Tok = Line.getFirstNonComment();
+    while (Tok && Tok->startsSequence(tok::l_square, tok::l_square)) {
+      Attributes.push_back(Tok);
+      unsigned Depth = 1;
+      while (Depth) {
+        Tok = Tok->getNextNonComment();
+        if (!Tok)
+          return;
+        if (Tok->is(tok::l_square))
+          ++Depth;
+        else if (Tok->is(tok::r_square))
+          --Depth;
+      }
+      Tok = Tok->getNextNonComment();
+    }
+    if (!Tok || !Tok->startsSequence(tok::kw_template, tok::kw_for))
+      return;
+    for (auto *Start : Attributes)
+      Start->setFinalizedType(TT_AttributeLSquare);
+  }
+
   bool consumeToken() {
     if (IsCpp) {
       const auto *Prev = CurrentToken->getPreviousNonComment();
@@ -1529,6 +1554,8 @@ private:
       }
       if (IsCpp && CurrentToken && CurrentToken->is(tok::kw_co_await))
         next();
+      if (IsCpp && CurrentToken && CurrentToken->is(tok::comment))
+        skipToNextNonComment();
       Contexts.back().ColonIsForRangeExpr = true;
       if (!CurrentToken || CurrentToken->isNot(tok::l_paren))
         return false;
@@ -1777,7 +1804,14 @@ private:
       parseConditional();
       break;
     case tok::kw_template:
-      parseTemplateDeclaration();
+      if (IsCpp && Next && Next->is(tok::kw_for)) {
+        if (Prev && Prev->is(TT_AttributeRSquare) &&
+            Tok->mustBreakAfterAttributes(Style)) {
+          Tok->MustBreakBefore = true;
+        }
+      } else {
+        parseTemplateDeclaration();
+      }
       break;
     case tok::comma:
       switch (Contexts.back().ContextType) {
@@ -2020,6 +2054,8 @@ public:
   LineType parseLine() {
     if (!CurrentToken)
       return LT_Invalid;
+    if (IsCpp && Line.startsWith(tok::l_square, tok::l_square))
+      markExpansionAttributes();
     NonTemplateLess.clear();
     if (!Line.InMacroBody && CurrentToken->is(tok::hash)) {
       // We were not yet allowed to use C++17 optional when this was being
@@ -4696,7 +4732,7 @@ unsigned TokenAnnotator::splitPenalty(const AnnotatedLine &Line,
     return Style.PenaltyBreakScopeResolution;
   if (Right.isOneOf(TT_StartOfName, TT_FunctionDeclarationName,
                     tok::kw_operator)) {
-    if (Line.startsWith(tok::kw_for) && Right.PartOfMultiVariableDeclStmt)
+    if (Line.startsWithForLoop() && Right.PartOfMultiVariableDeclStmt)
       return 3;
     if (Left.is(TT_StartOfName))
       return 110;
@@ -4765,7 +4801,7 @@ unsigned TokenAnnotator::splitPenalty(const AnnotatedLine &Line,
   }
 
   // In for-loops, prefer breaking at ',' and ';'.
-  if (Line.startsWith(tok::kw_for) && Left.is(tok::equal))
+  if (Line.startsWithForLoop() && Left.is(tok::equal))
     return 4;
 
   // In Objective-C method expressions, prefer breaking before "param:" over
@@ -6656,7 +6692,7 @@ bool TokenAnnotator::canBreakBefore(const AnnotatedLine &Line,
       Next = Next->Next;
     if (Next && Next->is(tok::l_paren))
       return false;
-    const FormatToken *Previous = Right.MatchingParen->Previous;
+    const FormatToken *Previous = Right.MatchingParen->getPreviousNonComment();
     if (!Previous)
       return false;
     if (Previous->isIf())
