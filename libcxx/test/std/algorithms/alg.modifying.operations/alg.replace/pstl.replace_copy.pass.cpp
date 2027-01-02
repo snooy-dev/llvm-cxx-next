@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <type_traits>
 #include <vector>
 
 #include "type_algorithms.h"
@@ -32,13 +33,36 @@ struct Test {
     { // simple test
       std::array a = {1, 2, 3, 4, 5, 6, 7, 8};
       std::array<int, a.size()> out;
-      std::replace_copy(policy, Iter(std::data(a)), Iter(std::data(a) + std::size(a)), Iter(std::data(out)), 3, 6);
+      decltype(auto) ret =
+          std::replace_copy(policy, Iter(std::data(a)), Iter(std::data(a) + std::size(a)), Iter(std::data(out)), 3, 6);
+      static_assert(std::is_same_v<decltype(ret), Iter>);
+      assert(base(ret) == out.data() + out.size());
       assert((out == std::array{1, 2, 6, 4, 5, 6, 7, 8}));
     }
 
     { // empty range works
       std::array<int, 0> a = {};
-      std::replace_copy(policy, Iter(std::data(a)), Iter(std::data(a) + std::size(a)), Iter(std::data(a)), 3, 6);
+      auto ret             = std::replace_copy(policy, Iter(a.data()), Iter(a.data() + a.size()), Iter(a.data()), 3, 6);
+      assert(base(ret) == a.data());
+    }
+
+    {
+      struct Output {
+        int value;
+        Output& operator=(int& input) {
+          value = input;
+          return *this;
+        }
+        Output& operator=(const int& replacement) {
+          value = -replacement;
+          return *this;
+        }
+      };
+      int a[]       = {1, 2};
+      Output out[2] = {};
+      auto ret      = std::replace_copy(policy, Iter(a), Iter(a + 2), out, 2, 3);
+      assert(ret == out + 2);
+      assert(out[0].value == 1 && out[1].value == -3);
     }
 
     { // non-empty range without a match works

@@ -451,7 +451,7 @@ struct __replace;
 template <class _Backend, class _ExecutionPolicy>
 struct __replace_copy;
 // template <class _Policy, class _ForwardIterator, class _ForwardOutIterator, class _Tp>
-// optional<__empty>
+// optional<_ForwardOutIterator>
 // operator()(_Policy&&, _ForwardIterator __first, _ForwardIterator __last,
 //                       _ForwardOutIterator __out_it,
 //                       _Tp const& __old_value,
@@ -460,7 +460,7 @@ struct __replace_copy;
 template <class _Backend, class _ExecutionPolicy>
 struct __replace_copy_if;
 // template <class _Policy, class _ForwardIterator, class _ForwardOutIterator, class _Predicate, class _Tp>
-// optional<__empty>
+// optional<_ForwardOutIterator>
 // operator()(_Policy&&, _ForwardIterator __first, _ForwardIterator __last,
 //                       _ForwardOutIterator __out_it,
 //                       _Predicate __pred,

@@ -20,11 +20,13 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <type_traits>
 #include <vector>
 
 #include "type_algorithms.h"
 #include "test_execution_policies.h"
 #include "test_iterators.h"
+#include "test_macros.h"
 
 template <class Iter>
 struct Test {
@@ -33,26 +35,51 @@ struct Test {
     { // simple test
       std::array a = {1, 2, 3, 4, 5, 6, 7, 8};
       std::array<int, a.size()> out;
-      std::replace_copy_if(
+      decltype(auto) ret = std::replace_copy_if(
           policy,
           Iter(std::data(a)),
           Iter(std::data(a) + std::size(a)),
           Iter(std::data(out)),
           [](int i) { return i == 3; },
           6);
+      static_assert(std::is_same_v<decltype(ret), Iter>);
+      assert(base(ret) == out.data() + out.size());
       assert((out == std::array{1, 2, 6, 4, 5, 6, 7, 8}));
     }
 
     { // empty range works
       std::array<int, 0> a = {};
-      std::replace_copy_if(
+      auto ret             = std::replace_copy_if(
           policy,
           Iter(std::data(a)),
           Iter(std::data(a) + std::size(a)),
           Iter(std::data(a)),
           [](int i) { return i == 3; },
           6);
+      assert(base(ret) == a.data());
     }
+
+#if TEST_STD_VER >= 26
+    { // The braced replacement uses the output value type, which has no common type with int.
+      struct Output {
+        int value;
+        int tag;
+        Output& operator=(int i) {
+          value = i;
+          tag   = 0;
+          return *this;
+        }
+      };
+      int a[]       = {1, 2};
+      Output out[2] = {};
+      decltype(auto) ret =
+          std::replace_copy_if(policy, Iter(a), Iter(a + 2), out, [](int i) { return i == 2; }, {42, 7});
+      static_assert(std::is_same_v<decltype(ret), Output*>);
+      assert(ret == out + 2);
+      assert(out[0].value == 1 && out[0].tag == 0);
+      assert(out[1].value == 42 && out[1].tag == 7);
+    }
+#endif
 
     { // non-empty range without a match works
       std::array a = {1, 2};
